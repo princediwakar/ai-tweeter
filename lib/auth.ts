@@ -7,6 +7,8 @@ import { sql } from '@vercel/postgres';
 import bcrypt from 'bcryptjs';
 import { NextRequest } from 'next/server';
 import { platformSettings } from './platformSettings';
+import { sqlWithRetry } from './db';
+import { connectedAccountsService } from './connectedAccounts';
 
 async function getOAuthProviders() {
   const providers = [];
@@ -147,42 +149,58 @@ callbacks: {
       }
       return session;
     },
-async signIn({ user, account, profile }) {
+    async signIn({ user, account, profile }) {
       if (!user.email) {
         console.error('[Auth] Sign in rejected: No email provided.');
         return '/auth/signup?error=no_email';
       }
 
+      const normalizedEmail = user.email.toLowerCase();
+
+      // 1. Establish Identity (Strictly by Email, case-insensitive)
+      let userId: string;
       try {
-        // 1. Establish Identity (Strictly by Email)
-        let userId: string;
-        const userResult = await sql`SELECT id FROM users WHERE email = ${user.email} LIMIT 1`;
+        const userResult = await sqlWithRetry`
+          SELECT id FROM users WHERE LOWER(email) = ${normalizedEmail} LIMIT 1
+        `;
 
         if (userResult.rows.length === 0) {
-          const newUser = await sql`
+          const newUser = await sqlWithRetry`
             INSERT INTO users (id, name, email, hashed_password, created_at, updated_at)
-            VALUES (gen_random_uuid(), ${user.name || user.email}, ${user.email}, NULL, NOW(), NOW())
+            VALUES (gen_random_uuid(), ${user.name || normalizedEmail}, ${normalizedEmail}, NULL, NOW(), NOW())
             RETURNING id
           `;
           userId = newUser.rows[0].id;
         } else {
           userId = userResult.rows[0].id;
         }
+      } catch (error) {
+        console.error('[Auth] Failed to verify/create user:', error);
+        return '/auth/error?error=DatabaseError';
+      }
 
-// 2. The "Magic" Bridge: Auto-provision the node if they used OAuth
-        if (account && (account.provider === 'linkedin' || account.provider === 'twitter')) {
-          const { connectedAccountsService } = await import('@/lib/connectedAccounts');
+      // 2. The "Magic" Bridge: Auto-provision the connected account if they used OAuth
+      // Don't block sign-in if syncing the OAuth token fails; the user can reconnect in setup/onboarding.
+      if (account && (account.provider === 'linkedin' || account.provider === 'twitter')) {
+        try {
           const platformUserId = account.providerAccountId;
           const provider = account.provider as 'linkedin' | 'twitter';
-          
-          const tokenExpiresAt = account.expires_at 
-            ? new Date(account.expires_at * 1000).toISOString()
-            : undefined;
+
+          const expiresAtMs =
+            typeof account.expires_at === 'number' && Number.isFinite(account.expires_at)
+              ? (account.expires_at > 1e12 ? account.expires_at : account.expires_at * 1000)
+              : NaN;
+          const expiresDate = Number.isFinite(expiresAtMs) ? new Date(expiresAtMs) : null;
+          const tokenExpiresAt =
+            expiresDate && !Number.isNaN(expiresDate.getTime())
+              ? expiresDate.toISOString()
+              : undefined;
 
           // Check if account already exists for this user
-          const existingAccount = await sql`
+          const existingAccount = await sqlWithRetry`
             SELECT id FROM connected_accounts 
             WHERE user_id = ${userId} AND platform = ${provider}
+            LIMIT 1
           `;
 
           if (existingAccount.rows.length > 0 && account.access_token) {
@@ -209,13 +227,12 @@ async signIn({ user, account, profile }) {
             });
             console.log(`[Auth] Magic UX: Auto-provisioned ${provider} node for user ${userId}`);
           }
+        } catch (error) {
+          console.error('[Auth] Failed to sync connected account during sign-in:', error);
         }
-
-        return true;
-      } catch (error) {
-        console.error('[Auth] Failed to verify/create user or provision node:', error);
-        return false;
       }
+
+      return true;
     }
   },
   secret: process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET,

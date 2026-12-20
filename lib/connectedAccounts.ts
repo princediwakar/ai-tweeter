@@ -152,7 +152,7 @@ export const connectedAccountsService = {
     const authType = data.auth_type || 'oauth2';
     
     // Upsert connected_account with credentials in single query
-    const { rows } = await sql`
+    const { rows } = await sqlWithRetry`
       INSERT INTO connected_accounts (
         id, user_id, platform, account_username, name, platform_user_id,
         is_active, status, connected_at, updated_at,
@@ -293,7 +293,7 @@ export const connectedAccountsService = {
   ): Promise<void> {
     const expires = typeof expiresAt === 'string' ? expiresAt : expiresAt.toISOString();
     
-    await sql`
+    await sqlWithRetry`
       UPDATE connected_accounts SET
         auth_type = ${authType},
         access_token_encrypted = ${encrypt(accessToken)},
@@ -318,7 +318,7 @@ export const connectedAccountsService = {
       api_secret?: string;
     }
   ): Promise<void> {
-    await sql`
+    await sqlWithRetry`
       UPDATE connected_accounts SET
         auth_type = ${authType},
         access_token_encrypted = ${encrypt(credentials.access_token || null)},

@@ -17,9 +17,18 @@ export default async function ErrorPage({ searchParams }: ErrorPageProps) {
     accessdenied: 'Access denied.',
     verification: 'The verification link may have expired or already been used.',
     credentials: 'Invalid email or password.',
+    callback: 'Authentication callback failed. Please try again.',
+    oauthcallback: 'Could not complete sign-in with the provider. Please try again.',
+    oauthsignin: 'Could not start sign-in with the provider. Please try again.',
+    oauthaccountnotlinked: 'This email is already linked to another sign-in method.',
+    databaseerror: 'We hit a database issue while signing you in. Please try again shortly.',
   };
 
-  const errorMessage = error && errorMessages[error] ? errorMessages[error] : errorMessages.default;
+  const normalizedError = error?.toLowerCase();
+  const errorMessage =
+    normalizedError && errorMessages[normalizedError]
+      ? errorMessages[normalizedError]
+      : errorMessages.default;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
@@ -29,6 +38,11 @@ export default async function ErrorPage({ searchParams }: ErrorPageProps) {
           <p className="mt-2 text-sm text-gray-600">
             {errorMessage}
           </p>
+          {error && (
+            <p className="mt-1 text-xs text-gray-400">
+              Error code: {error}
+            </p>
+          )}
         </div>
         <div className="space-y-4">
           <Link

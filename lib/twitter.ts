@@ -13,6 +13,8 @@ export interface TweetV2 {
     reply_count: number;
     like_count: number;
     quote_count: number;
+    impression_count?: number;
+    bookmark_count?: number;
   };
 }
 
@@ -654,6 +656,105 @@ export async function postToTwitter(content: string, hashtags: string[], credent
     : `${content}${hashtags.length > 0 ? ' ' + hashtags.map(tag => `#${tag}`).join(' ') : ''}`;
 
   return postTweet(tweetText, credentials);
+}
+
+export async function getTweetsMetrics(
+  tweetIds: string[],
+  credentials: TwitterCredentials
+): Promise<TweetV2[]> {
+  const uniqueIds = Array.from(new Set(tweetIds.map(id => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+
+  const results: TweetV2[] = [];
+  const hasUserAuth = !!(
+    credentials.oauth2AccessToken ||
+    (credentials.apiKey && credentials.apiSecret && credentials.accessToken && credentials.accessSecret)
+  );
+
+  for (let i = 0; i < uniqueIds.length; i += 100) {
+    const chunk = uniqueIds.slice(i, i + 100);
+    const params = new URLSearchParams({
+      ids: chunk.join(','),
+      'tweet.fields': 'public_metrics,created_at,author_id',
+    });
+    const url = `https://api.twitter.com/2/tweets?${params.toString()}`;
+
+    let authHeader: string;
+    if (hasUserAuth) {
+      authHeader = createAuthHeader('GET', url, credentials);
+    } else {
+      const bearerToken = await getAppBearerToken(credentials);
+      authHeader = `Bearer ${bearerToken}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      if (response.status === 429) {
+        throw new Error('Twitter rate limit hit while syncing metrics. Please try again in a few minutes.');
+      }
+      throw new Error(`Twitter metrics API error (${response.status}): ${errorText}`);
+    }
+
+    const payload = await response.json();
+    if (Array.isArray(payload.data)) {
+      results.push(...payload.data);
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Best-effort lookup of recent replies to a tweet (for V2 winner remix context).
+ * Returns [] if search access isn't enabled, rate limited, or tweet is older than 7 days.
+ */
+export async function getTweetReplies(
+  tweetId: string,
+  credentials: TwitterCredentials,
+  maxResults: number = 15
+): Promise<string[]> {
+  if (!tweetId.trim()) return [];
+  try {
+    const validatedMax = Math.max(10, Math.min(100, maxResults));
+    const params = new URLSearchParams({
+      query: `conversation_id:${tweetId.trim()} -is:retweet`,
+      'tweet.fields': 'created_at,public_metrics,author_id',
+      max_results: String(validatedMax),
+    });
+    const url = `https://api.twitter.com/2/tweets/search/recent?${params.toString()}`;
+
+    const hasUserAuth = !!(
+      credentials.oauth2AccessToken ||
+      (credentials.apiKey && credentials.apiSecret && credentials.accessToken && credentials.accessSecret)
+    );
+    const authHeader = hasUserAuth
+      ? createAuthHeader('GET', url, credentials)
+      : `Bearer ${await getAppBearerToken(credentials)}`;
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+    });
+
+    if (!response.ok) {
+      return [];
+    }
+
+    const payload = await response.json();
+    if (!Array.isArray(payload.data)) return [];
+    return payload.data
+      .filter((t: TweetV2) => t.id !== tweetId && t.text)
+      .map((t: TweetV2) => t.text.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
 }
 
 export async function validateTwitterCredentials(credentials: TwitterCredentials): Promise<{ valid: boolean; userInfo?: { username: string; name: string; id: string } }> {

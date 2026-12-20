@@ -6,6 +6,7 @@ import { sqlWithRetry } from '../db';
 import { brandProfileService } from './BrandProfileService';
 import { themeSaturationTracker } from './ThemeSaturationTracker';
 import { knowledgeSourceService } from './KnowledgeSourceService';
+import { growthInsightsService } from './GrowthInsightsService';
 import type {
   PostPlan,
   BrandProfile,
@@ -102,7 +103,10 @@ class NextPostPlanner {
 
     if (!pillar) return null;
 
-    const knowledgeContext = await this.buildKnowledgeContext(brand.id);
+    const [knowledgeContext, performanceContext] = await Promise.all([
+      this.buildKnowledgeContext(brand.id),
+      growthInsightsService.getPerformanceContext(brand.id),
+    ]);
 
     return {
       brand_profile: brand,
@@ -113,6 +117,7 @@ class NextPostPlanner {
       narrative_context: `Narrative arc: "${arc.name}" — Stage ${arc.current_stage + 1}/${arc.stages.length}: ${currentStage.intent}`,
       narrative_arc_stage: currentStage,
       brand_knowledge_context: knowledgeContext,
+      performance_context: performanceContext || undefined,
       platform: platform as 'twitter' | 'linkedin',
     };
   }
@@ -161,7 +166,10 @@ class NextPostPlanner {
 
     if (!pillar) return null;
 
-    const knowledgeContext = await this.buildKnowledgeContext(brand.id);
+    const [knowledgeContext, performanceContext] = await Promise.all([
+      this.buildKnowledgeContext(brand.id),
+      growthInsightsService.getPerformanceContext(brand.id),
+    ]);
 
     return {
       brand_profile: brand,
@@ -171,6 +179,7 @@ class NextPostPlanner {
       avoid_angles: [],
       narrative_context: row.narrative_note || 'Planned content calendar entry.',
       brand_knowledge_context: knowledgeContext,
+      performance_context: performanceContext || undefined,
       platform: platform as 'twitter' | 'linkedin',
       calendar_entry_id: row.id,
     };
@@ -182,7 +191,10 @@ class NextPostPlanner {
     const selection = await themeSaturationTracker.selectNextPillar(brand.id);
     if (!selection) return null;
 
-    const knowledgeContext = await this.buildKnowledgeContext(brand.id);
+    const [knowledgeContext, performanceContext] = await Promise.all([
+      this.buildKnowledgeContext(brand.id),
+      growthInsightsService.getPerformanceContext(brand.id),
+    ]);
 
     // Find relevant value proposition for this audience
     const relevantValueProp = brand.value_propositions.find(
@@ -197,6 +209,7 @@ class NextPostPlanner {
       avoid_angles: selection.avoid_angles,
       narrative_context: selection.narrative_context,
       brand_knowledge_context: knowledgeContext,
+      performance_context: performanceContext || undefined,
       value_proposition: relevantValueProp?.proposition,
       platform: platform as 'twitter' | 'linkedin',
     };

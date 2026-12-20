@@ -242,7 +242,7 @@ export async function postSingleContent(
 
   await refreshTokenIfNeeded(account, platform);
 
-  const claimedPosts = await claimPostsForPosting(accountId, personas, maxTweets);
+  const claimedPosts = await claimPostsForPosting(accountId, personas, maxTweets, platform);
   
   if (claimedPosts.length === 0) {
     logger.info(`No posts available for posting for account ${accountId}`, 'posting-service');

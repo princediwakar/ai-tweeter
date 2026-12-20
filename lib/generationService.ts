@@ -465,13 +465,17 @@ export async function generateBrandPost(
 
   if (!parsed || !content) return null;
 
+  const hookOptions: string[] = Array.isArray(parsed.hook_options)
+    ? parsed.hook_options.map((h: unknown) => String(h).trim()).filter(Boolean).slice(0, 5)
+    : [];
+
   return {
     post: {
       content: content,
       persona: persona.key,
       contentType: 'single_tweet',
       hashtags: [],
-      engagementHooks: []
+      engagementHooks: hookOptions
     },
     metadata: {
       brand_profile_id: brandProfileId,
@@ -481,7 +485,8 @@ export async function generateBrandPost(
       narrative_tags: parsed.narrative_tags || [],
       theme_summary: parsed.theme_summary || '',
       source_url: parsed.selected_url || undefined,
-      platform: platform
+      platform: platform,
+      hook_options: hookOptions
     }
   };
 }

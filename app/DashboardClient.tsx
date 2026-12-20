@@ -23,11 +23,18 @@ import {
   ExternalLink,
   BookOpen,
   Sparkles,
-  ArrowRight
+  ArrowRight,
+  Flame,
+  Eye,
+  Heart,
+  MessageCircle,
+  Repeat2,
+  Bookmark
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
 import { PlatformIcon } from "@/components/ui/PlatformIcon";
+import { GrowthPanel } from "@/components/GrowthPanel";
 
 export default function DashboardClient({ 
   initialData, 
@@ -64,6 +71,8 @@ export default function DashboardClient({
   const [newSourceUrl, setNewSourceUrl] = useState('');
   const [addingSource, setAddingSource] = useState(false);
   const [isDeletingBrand, setIsDeletingBrand] = useState(false);
+  const [openHooksPostId, setOpenHooksPostId] = useState<string | null>(null);
+  const [remixingPostId, setRemixingPostId] = useState<string | null>(null);
   
   // React 19: useOptimistic for zero-latency interactions
   const [optimisticData, addOptimisticData] = useOptimistic(
@@ -180,7 +189,7 @@ export default function DashboardClient({
     );
   }
 
-  const { brandProfile, allBrands, pillars, upcomingPosts = [], recentPosts = [], schedule, sources = [] } = optimisticData || {};
+  const { brandProfile, allBrands, pillars, upcomingPosts = [], recentPosts = [], schedule, sources = [], insights = null } = optimisticData || {};
   const toneArray = Array.isArray(brandProfile.tone_of_voice) ? brandProfile.tone_of_voice : [];
   const hasConnectedAccounts = !!brandProfile.twitter_account_id || !!brandProfile.linkedin_account_id;
 
@@ -442,6 +451,45 @@ export default function DashboardClient({
     }
   };
 
+  const handleRemixPost = async (postId: string) => {
+    try {
+      setRemixingPostId(postId);
+      const res = await fetch(`/api/engine/posts/${postId}/remix`, { method: 'POST' });
+      const result = await res.json();
+      if (!res.ok || result.error) throw new Error(result.error || 'Failed to remix post');
+      toast.success(
+        result.replies_used > 0
+          ? `V2 draft created using ${result.replies_used} repl${result.replies_used === 1 ? 'y' : 'ies'}!`
+          : 'V2 draft created in Upcoming for review!'
+      );
+      await refreshDashboard();
+      setActiveTab('upcoming');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to remix post');
+    } finally {
+      setRemixingPostId(null);
+    }
+  };
+
+  const handleApplyHookToEdit = (post: any, hook: string) => {
+    const current = String(post.content || '');
+    const newlineIdx = current.indexOf('\n');
+    let nextContent: string;
+    if (newlineIdx !== -1) {
+      nextContent = `${hook}${current.slice(newlineIdx)}`;
+    } else {
+      const firstSentenceEnd = current.search(/[.!?]\s+/);
+      if (firstSentenceEnd !== -1) {
+        nextContent = `${hook} ${current.slice(firstSentenceEnd + 2).trimStart()}`;
+      } else {
+        nextContent = hook;
+      }
+    }
+    setEditContent(nextContent);
+    setEditingPostId(post.id);
+    setOpenHooksPostId(null);
+  };
+
   return (
     <NavigationLayout>
       <div className="w-full max-w-6xl mx-auto space-y-8 pb-20">
@@ -588,6 +636,12 @@ export default function DashboardClient({
           </div>
         </div>
 
+        <GrowthPanel
+          brandId={brandProfile.id}
+          insights={insights}
+          onSynced={refreshDashboard}
+        />
+
         {/* Primary Posts Section */}
         <div className="space-y-6">
           
@@ -697,6 +751,11 @@ export default function DashboardClient({
                           </div>
 
                           <div className="flex items-center gap-2">
+                            {post.analytics?.remixed_from_post_id && (
+                              <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 text-[10px] font-bold uppercase tracking-wider rounded-md border border-indigo-200/60">
+                                V2 Remix
+                              </span>
+                            )}
                             {post.pillar_name && (
                               <span className="px-2.5 py-0.5 bg-zinc-100 text-zinc-700 text-[10px] font-bold uppercase tracking-wider rounded-md border border-zinc-200/60">
                                 {post.pillar_name}
@@ -821,6 +880,15 @@ export default function DashboardClient({
                                   <Edit2 size={13} /> Edit
                                 </button>
                               )}
+
+                              {Array.isArray(post.analytics?.hook_options) && post.analytics.hook_options.length > 0 && (
+                                <button
+                                  onClick={() => setOpenHooksPostId(openHooksPostId === post.id ? null : post.id)}
+                                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition"
+                                >
+                                  <Sparkles size={13} /> {post.analytics.hook_options.length} Hooks
+                                </button>
+                              )}
                               
                               <button 
                                 onClick={() => handleRegeneratePost(post.id)}
@@ -854,6 +922,34 @@ export default function DashboardClient({
                             </div>
                           </div>
                         )}
+
+                        {/* 5-Hook Picker */}
+                        {!editingPostId && !reschedulingPostId && openHooksPostId === post.id && Array.isArray(post.analytics?.hook_options) && (
+                          <div className="mt-3 p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider">
+                                Pick an opening hook (opens in editor)
+                              </span>
+                              <button
+                                onClick={() => setOpenHooksPostId(null)}
+                                className="text-zinc-400 hover:text-zinc-700"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                            <div className="space-y-1.5">
+                              {post.analytics.hook_options.map((hook: string, hIdx: number) => (
+                                <button
+                                  key={hIdx}
+                                  onClick={() => handleApplyHookToEdit(post, hook)}
+                                  className="w-full text-left px-3 py-2 text-xs text-zinc-800 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg transition"
+                                >
+                                  {hook}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -879,12 +975,14 @@ export default function DashboardClient({
                 <div className="grid grid-cols-1 gap-4">
                   {recentPosts.map((post: any) => {
                     const platform = post.planned_platform || 'twitter';
+                    const metrics = post.analytics?.metrics;
+                    const isOutlier = Array.isArray(insights?.outlier_ids) && insights.outlier_ids.includes(post.id);
                     return (
                       <div 
                         key={post.id}
                         className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm space-y-3"
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-3">
                             <div className="w-8 h-8 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0">
                               <PlatformIcon platform={platform as 'twitter' | 'linkedin'} className="w-4 h-4" />
@@ -894,17 +992,29 @@ export default function DashboardClient({
                                 <span className="text-xs font-bold text-zinc-900 capitalize">{platform}</span>
                                 <span className="text-zinc-300">•</span>
                                 <span className="text-xs text-zinc-500">
-                                  {new Date(post.created_at).toLocaleDateString('en-US', { 
+                                  {new Date(post.published_at || post.created_at).toLocaleDateString('en-US', { 
                                     month: 'short', 
                                     day: 'numeric',
                                     year: 'numeric'
                                   })}
                                 </span>
+                                {post.pillar_name && (
+                                  <>
+                                    <span className="text-zinc-300">•</span>
+                                    <span className="text-[11px] font-medium text-zinc-600">{post.pillar_name}</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2">
+                            {isOutlier && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/60">
+                                <Flame size={12} />
+                                Outlier
+                              </span>
+                            )}
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
                               <CheckCircle2 size={12} />
                               Published
@@ -915,6 +1025,46 @@ export default function DashboardClient({
                         <p className="text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
                           {post.content}
                         </p>
+
+                        <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3">
+                          {metrics ? (
+                            <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-600 font-medium">
+                              <span className="inline-flex items-center gap-1" title="Impressions">
+                                <Eye size={13} className="text-zinc-400" />
+                                {Number(metrics.impressions || 0).toLocaleString()}
+                              </span>
+                              <span className="inline-flex items-center gap-1" title="Likes">
+                                <Heart size={13} className="text-zinc-400" />
+                                {Number(metrics.likes || 0).toLocaleString()}
+                              </span>
+                              <span className="inline-flex items-center gap-1" title="Replies">
+                                <MessageCircle size={13} className="text-zinc-400" />
+                                {Number(metrics.replies || 0).toLocaleString()}
+                              </span>
+                              <span className="inline-flex items-center gap-1" title="Reposts">
+                                <Repeat2 size={13} className="text-zinc-400" />
+                                {Number(metrics.retweets || 0).toLocaleString()}
+                              </span>
+                              <span className="inline-flex items-center gap-1" title="Bookmarks">
+                                <Bookmark size={13} className="text-zinc-400" />
+                                {Number(metrics.bookmarks || 0).toLocaleString()}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-zinc-400">
+                              No X metrics synced yet
+                            </span>
+                          )}
+
+                          <button
+                            onClick={() => handleRemixPost(post.id)}
+                            disabled={remixingPostId === post.id}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-lg transition disabled:opacity-50"
+                          >
+                            <Sparkles size={13} className={remixingPostId === post.id ? "animate-spin" : ""} />
+                            {remixingPostId === post.id ? 'Drafting V2...' : 'Remix V2'}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

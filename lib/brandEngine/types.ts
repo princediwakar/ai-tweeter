@@ -334,6 +334,7 @@ export interface PostPlan {
   narrative_context: string;
   narrative_arc_stage?: NarrativeStage;
   brand_knowledge_context: string;
+  performance_context?: string;
   value_proposition?: string;
   platform: 'twitter' | 'linkedin';
   calendar_entry_id?: string;

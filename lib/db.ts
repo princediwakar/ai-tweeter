@@ -280,7 +280,7 @@ export async function savePost(tweet: any): Promise<void> {
       INSERT INTO posts (
         id, user_id, connected_account_id, brand_profile_id, pillar_id, calendar_id,
         content, status, created_at, updated_at, narrative_tags, theme_summary,
-        error_message, thread_id
+        error_message, thread_id, analytics
       ) VALUES (
         ${tweet.id},
         ${tweet.user_id || null},
@@ -295,7 +295,8 @@ export async function savePost(tweet: any): Promise<void> {
         ${tweet.narrative_tags ? JSON.stringify(tweet.narrative_tags) : null},
         ${tweet.theme_summary || null},
         ${tweet.error_message || null},
-        ${tweet.thread_id || null}
+        ${tweet.thread_id || null},
+        ${tweet.analytics ? JSON.stringify(tweet.analytics) : null}::jsonb
       )
       ON CONFLICT (id)
       DO UPDATE SET
@@ -304,7 +305,8 @@ export async function savePost(tweet: any): Promise<void> {
         updated_at = NOW(),
         error_message = EXCLUDED.error_message,
         narrative_tags = EXCLUDED.narrative_tags,
-        theme_summary = EXCLUDED.theme_summary;
+        theme_summary = EXCLUDED.theme_summary,
+        analytics = COALESCE(EXCLUDED.analytics, posts.analytics);
     `;
     
   } catch (error) {
@@ -1147,9 +1149,29 @@ export async function claimPostForPosting(
 export async function claimPostsForPosting(
   accountId: string,
   personasOrLimit: string[] | number = 5,
-  limitArg: number = 5
+  limitArg: number = 5,
+  platform?: 'twitter' | 'linkedin'
 ): Promise<Post[]> {
   const limit = typeof personasOrLimit === 'number' ? personasOrLimit : limitArg;
+  const platformAccountCol =
+    platform === 'linkedin'
+      ? 'linkedin_account_id'
+      : platform === 'twitter'
+      ? 'twitter_account_id'
+      : null;
+
+  const accountScopeSql = platformAccountCol
+    ? `(
+        connected_account_id = $1
+        OR (
+          connected_account_id IS NULL
+          AND brand_profile_id IN (
+            SELECT id FROM brand_profiles
+            WHERE ${platformAccountCol} = $1
+          )
+        )
+      )`
+    : `connected_account_id = $1`;
   
   try {
     const result = await sql.query(
@@ -1157,13 +1179,7 @@ export async function claimPostsForPosting(
        SET status = 'posting'
        WHERE id IN (
          SELECT id FROM posts 
-         WHERE (
-           connected_account_id = $1 
-           OR brand_profile_id IN (
-             SELECT id FROM brand_profiles 
-             WHERE twitter_account_id = $1 OR linkedin_account_id = $1
-           )
-         )
+         WHERE ${accountScopeSql}
          AND status = 'ready'
          ORDER BY created_at ASC
          LIMIT $2

@@ -5,20 +5,20 @@ import type { Persona } from '../personas';
 
 const CONTENT_LENSES = [
   {
-    name: "Clinic Ground Truth",
-    directive: "A vivid, authentic snapshot of frontline reality (e.g. 40-patient OPD queues, paper registers vs clunky software, desk clutter, 10 PM WhatsApp consults). Show the scene with respect, humor, and insider empathy."
+    name: "Frontline Ground Truth",
+    directive: "A vivid, authentic snapshot of the stakeholder's real day-to-day environment (drawn from their actual workflow, tools, desk clutter, bottlenecks, and workarounds). Put the reader in the scene with respect, sharp detail, and insider empathy."
   },
   {
-    name: "The Technology Reality Check",
-    directive: "A sharp, resonant critique of why modern software fails practitioners in fast-paced environments. Contrast the hype of tech with the painful reality of clicks, confirmation screens, and administrative burden. Never ask the audience what to build or optimize."
+    name: "The Tool Reality Check",
+    directive: "A sharp, resonant critique of why bloated software or outdated processes fail practitioners in fast-paced environments. Contrast hype with the real cost in extra clicks, rework, and admin burden. Never ask the audience what to build or optimize."
   },
   {
-    name: "Workflow Mechanics & Friction",
-    directive: "A granular breakdown of time, clicks, and documentation taxes (e.g. 14 mandatory fields for a 30-second consult, 20 minutes spent charting after clinic hours). Show why simple, lightweight workflows beat bloated software."
+    name: "Workflow Mechanics & Math",
+    directive: "A granular breakdown of time, clicks, steps, or hidden overhead in the stakeholder's daily work. Show why simple, lightweight workflows beat bloated alternatives."
   },
   {
-    name: "Practitioner Discussion",
-    directive: "A genuine, provocative conversation starter for practitioners and operators about an absurd administrative burden, unwritten clinic rule, or broken workflow. Ask about their lived experience—NEVER ask for product roadmap advice or engineering input."
+    name: "Practitioner Mirror",
+    directive: "A relatable observation or provocative question where the reader immediately sees themselves or their peers. Ask about their lived experience or trade-offs—NEVER ask for product roadmap advice or engineering input."
   }
 ];
 
@@ -30,12 +30,16 @@ class BrandPromptBuilder {
       : 'Write in first person. Short sentences. Plain English. No emojis or hashtags. Zero corporate fluff.';
 
     const platformConstraints = plan.platform === 'twitter' 
-      ? `Twitter: 1 to 3 sentences maximum (strictly under 240 characters). Crisp, natural, direct. Write like a real practitioner texting a peer.`
+      ? `Twitter: 1 to 3 sentences maximum (strictly under 240 characters). Crisp, natural, direct. Write like a real practitioner texting a peer. Make the first line stop the scroll.`
       : `LinkedIn: 400 to 1,200 characters. Strong opening hook, generous line spacing for readability, vivid contrast or tension, and a resonant conclusion that makes practitioners nod, comment, or share. NO single-sentence broetry, NO corporate platitudes, NO asking the audience for product roadmap advice.`;
 
     const sourceText = externalContext 
       ? `EXTERNAL CONTEXT (Use if relevant to the angle):\n${externalContext}`
       : 'No external sources provided. Use brand knowledge.';
+
+    const performanceText = plan.performance_context
+      ? `\nRECENT PERFORMANCE SIGNALS (Learn from what worked, do NOT copy verbatim):\n${plan.performance_context}\n`
+      : '';
 
     // Select a strategic lens for variety
     const selectedLens = CONTENT_LENSES[Math.floor(Math.random() * CONTENT_LENSES.length)];
@@ -56,8 +60,20 @@ STRATEGIC LENS FOR THIS SPECIFIC POST:
 
 BRAND KNOWLEDGE (Context only - do NOT pitch or sell this product directly):
 ${plan.brand_knowledge_context}
-
+${performanceText}
 ${sourceText}
+
+HOOK & SHAREABILITY PRINCIPLES:
+- Write for strangers on the timeline, not insiders who already follow you.
+- Make the reader/stakeholder the main character whenever possible.
+- Ask internally: "Who would someone send or bookmark this for, and why?"
+- Generate 5 distinct opening first-line options ("hook_options") for this exact idea, using varied frames:
+  1. An uncomfortable or specific number
+  2. A mirror question the reader immediately maps to themselves
+  3. An unfair / sharp ranking or comparison
+  4. A counterintuitive rule ("Don't..." / wrong instruction explained by line 2)
+  5. A blunt, grounded frontline observation
+- Pick the strongest hook for the main "content" field.
 
 ABSOLUTE ANTI-AI-SLOP DIRECTIVES (STRICTLY ENFORCED):
 1. ZERO SITCOM / COMEDY SKITS:
@@ -73,9 +89,9 @@ ABSOLUTE ANTI-AI-SLOP DIRECTIVES (STRICTLY ENFORCED):
    - Grounded in tangible specifics: real objects on a desk, actual minutes, specific clicks, real observations.
 4. ZERO SPRINT RETROSPECTIVES / BACKLOG QUESTIONS:
    - NEVER ask the audience how to build or optimize your product ("which should we optimize first: X or Y?"). You are not hosting a sprint retrospective.
-   - NEVER talk like an AI engineer navel-gazing about models, pipelines, or prompts. Talk like a healthcare insider who cares about clinical workflow.
-   - NEVER write about doctors or users as if they are lab mice in an experiment ("I watched a doctor do X..."). Frame observations with respect, empathy, and shared frustration.
-   - Never use internal product terms: "our model", "the ambient transcript", "sprint", "roadmap", "backlog", "optimize the scan".
+   - NEVER talk like an AI engineer navel-gazing about models, pipelines, or prompts. Talk like an insider in this industry who cares about the stakeholder's real workflow.
+   - NEVER write about customers or users as if they are lab mice in an experiment ("I watched a user do X..."). Frame observations with respect, empathy, and shared frustration.
+   - Never use internal product terms: "our model", "sprint", "roadmap", "backlog".
 
 NEVER SAY: ${plan.brand_profile.never_say.join(', ')}
 NEVER DISCUSS: ${plan.brand_profile.never_topics.join(', ')}
@@ -86,6 +102,7 @@ FORMAT RULES: ${formatRules}
 OUTPUT FORMAT (JSON):
 {
   "content": "Your post content here",
+  "hook_options": ["hook 1", "hook 2", "hook 3", "hook 4", "hook 5"],
   "theme_summary": "One-line summary of what this post is about",
   "narrative_tags": ["tag1", "tag2", "tag3"],
   "selected_url": "Source URL if you used one, else empty string"

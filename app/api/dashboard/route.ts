@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserIdFromRequest } from '@/lib/auth';
 import { sql } from '@vercel/postgres';
+import { growthInsightsService } from '@/lib/brandEngine/GrowthInsightsService';
 
 export async function GET(request: NextRequest) {
   try {
@@ -43,6 +44,7 @@ export async function GET(request: NextRequest) {
     let accounts: any[] = [];
     let schedule = null;
     let sources: any[] = [];
+    let insights = null;
 
     if (brandProfile) {
       // 2. Get Content Pillars
@@ -53,20 +55,21 @@ export async function GET(request: NextRequest) {
       `;
       pillars = pillarsRes.rows;
 
-      // 3. Get Recent Posts
+      // 3. Get Recent Posts (batch of 30)
       const recentPostsRes = await sql`
-        SELECT p.*, cp.name as pillar_name 
+        SELECT p.*, cp.name as pillar_name, ca.platform as planned_platform
         FROM posts p
         LEFT JOIN content_pillars cp ON p.pillar_id = cp.id
+        LEFT JOIN connected_accounts ca ON p.connected_account_id = ca.id
         WHERE p.brand_profile_id = ${brandProfile.id} AND p.status = 'posted'
-        ORDER BY p.created_at DESC
-        LIMIT 20
+        ORDER BY COALESCE(p.published_at, p.created_at) DESC
+        LIMIT 30
       `;
       recentPosts = recentPostsRes.rows;
 
-      // 4. Get Upcoming Calendar Posts
+      // 4. Get Upcoming Calendar Posts (include analytics for hook_options / remix badge)
       const upcomingPostsRes = await sql`
-        SELECT c.*, p.id as post_id, p.content, p.status as post_status, cp.name as pillar_name
+        SELECT c.*, p.id as post_id, p.content, p.status as post_status, p.analytics, cp.name as pillar_name
         FROM content_calendar c
         LEFT JOIN posts p ON p.calendar_id = c.id
         LEFT JOIN content_pillars cp ON c.pillar_id = cp.id
@@ -75,6 +78,13 @@ export async function GET(request: NextRequest) {
         LIMIT 10
       `;
       upcomingPosts = upcomingPostsRes.rows;
+
+      // 4b. Compute Batch-of-30 Growth Insights
+      try {
+        insights = await growthInsightsService.getInsightsForBrand(brandProfile.id);
+      } catch (err) {
+        console.warn('[Dashboard API] Insights calculation skipped:', err);
+      }
       
       // 5. Get Connected Accounts & Schedules for this brand
       const accountsRes = await sql`
@@ -106,7 +116,8 @@ export async function GET(request: NextRequest) {
       upcomingPosts,
       accounts,
       schedule,
-      sources
+      sources,
+      insights
     });
   } catch (error) {
     console.error('[Dashboard API] Error:', error);

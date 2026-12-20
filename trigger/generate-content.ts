@@ -94,6 +94,9 @@ export const generateAccountContent = task({
           target_audience: result.metadata.target_audience,
           narrative_tags: result.metadata.narrative_tags,
           theme_summary: result.metadata.theme_summary,
+          analytics: result.metadata.hook_options?.length
+            ? { hook_options: result.metadata.hook_options }
+            : undefined,
         });
 
         generatedCount++;

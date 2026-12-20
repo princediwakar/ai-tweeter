@@ -197,6 +197,8 @@ export interface Post {
   target_audience?: string | null;
   narrative_tags?: string[] | null;
   theme_summary?: string | null;
+  platform_post_id?: string | null;
+  analytics?: Record<string, any> | null;
 
   // Legacy camelCase aliases (for backward compat)
   postedAt?: Date | undefined;

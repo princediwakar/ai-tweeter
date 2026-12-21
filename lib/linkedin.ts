@@ -434,6 +434,160 @@ export async function postToLinkedIn(
 }
 
 /**
+ * Fetch post engagement metrics from LinkedIn socialActions (and share statistics
+ * when an organization URN is supplied). Gracefully reports permission denials (403)
+ * because personal member analytics require restricted LinkedIn scopes.
+ */
+export interface LinkedInPostMetrics {
+  impressions: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  clicks: number;
+}
+
+export async function getLinkedInPostMetrics(
+  postUrn: string,
+  credentials: LinkedInCredentials
+): Promise<{ metrics: LinkedInPostMetrics | null; permissionDenied?: boolean; status?: number }> {
+  if (!credentials.accessToken || !postUrn) {
+    return { metrics: null };
+  }
+
+  const encodedUrn = encodeURIComponent(postUrn);
+  const url = `https://api.linkedin.com/v2/socialActions/${encodedUrn}`;
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${credentials.accessToken}`,
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+    });
+
+    if (response.status === 403 || response.status === 401) {
+      return { metrics: null, permissionDenied: response.status === 403, status: response.status };
+    }
+
+    if (!response.ok) {
+      return { metrics: null, status: response.status };
+    }
+
+    const data = await response.json();
+    const likes = Number(data?.likesSummary?.totalLikes ?? 0);
+    const comments = Number(data?.commentsSummary?.totalFirstLevelComments ?? 0);
+
+    return {
+      metrics: {
+        impressions: 0,
+        likes,
+        comments,
+        shares: 0,
+        clicks: 0,
+      },
+      status: response.status,
+    };
+  } catch {
+    return { metrics: null };
+  }
+}
+
+/**
+ * Fetch impressions, clicks, and shares for an organization's published posts
+ * via organizationalEntityShareStatistics (covered by r_organization_social).
+ * Returns a map keyed by share/ugcPost URN.
+ */
+export async function getLinkedInOrgShareStats(
+  orgUrn: string,
+  postUrns: string[],
+  credentials: LinkedInCredentials
+): Promise<Map<string, Partial<LinkedInPostMetrics>>> {
+  const statsMap = new Map<string, Partial<LinkedInPostMetrics>>();
+  if (!credentials.accessToken || !orgUrn.startsWith('urn:li:organization:') || postUrns.length === 0) {
+    return statsMap;
+  }
+
+  // Group into ugcPosts vs shares as LinkedIn expects separate query parameters
+  const ugcUrns = postUrns.filter(u => u.includes(':ugcPost:'));
+  const shareUrns = postUrns.filter(u => u.includes(':share:'));
+
+  const fetchBatch = async (paramKey: 'ugcPosts' | 'shares', urns: string[]) => {
+    for (let i = 0; i < urns.length; i += 20) {
+      const chunk = urns.slice(i, i + 20);
+      const listValue = `List(${chunk.map(u => encodeURIComponent(u)).join(',')})`;
+      const url =
+        `https://api.linkedin.com/v2/organizationalEntityShareStatistics` +
+        `?q=organizationalEntity&organizationalEntity=${encodeURIComponent(orgUrn)}` +
+        `&${paramKey}=${listValue}`;
+
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${credentials.accessToken}`,
+            'X-Restli-Protocol-Version': '2.0.0',
+          },
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const elements = Array.isArray(json?.elements) ? json.elements : [];
+        for (const el of elements) {
+          const urn = el.ugcPost || el.share;
+          const total = el.totalShareStatistics;
+          if (!urn || !total) continue;
+          statsMap.set(urn, {
+            impressions: Number(total.impressionCount ?? 0),
+            likes: Number(total.likeCount ?? 0),
+            comments: Number(total.commentCount ?? 0),
+            shares: Number(total.shareCount ?? 0),
+            clicks: Number(total.clickCount ?? 0),
+          });
+        }
+      } catch {
+        // Best-effort enrichment
+      }
+    }
+  };
+
+  if (ugcUrns.length > 0) await fetchBatch('ugcPosts', ugcUrns);
+  if (shareUrns.length > 0) await fetchBatch('shares', shareUrns);
+  return statsMap;
+}
+
+/**
+ * Best-effort lookup of recent comments on a LinkedIn post (for Remix V2 context).
+ * Returns [] if the token lacks comment-read permissions or the request fails.
+ */
+export async function getLinkedInPostComments(
+  postUrn: string,
+  credentials: LinkedInCredentials,
+  maxResults: number = 15
+): Promise<string[]> {
+  if (!credentials.accessToken || !postUrn) return [];
+  try {
+    const encodedUrn = encodeURIComponent(postUrn);
+    const url = `https://api.linkedin.com/v2/socialActions/${encodedUrn}/comments?count=${Math.min(50, Math.max(1, maxResults))}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${credentials.accessToken}`,
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+    });
+    if (!response.ok) return [];
+    const data = await response.json();
+    const elements = Array.isArray(data?.elements) ? data.elements : [];
+    return elements
+      .map((el: any) => String(el?.message?.text || '').trim())
+      .filter(Boolean)
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Validate LinkedIn credentials
  */
 export async function validateLinkedInCredentials(

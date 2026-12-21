@@ -73,6 +73,7 @@ export default function DashboardClient({
   const [isDeletingBrand, setIsDeletingBrand] = useState(false);
   const [openHooksPostId, setOpenHooksPostId] = useState<string | null>(null);
   const [remixingPostId, setRemixingPostId] = useState<string | null>(null);
+  const [publishedFilter, setPublishedFilter] = useState<'all' | 'twitter' | 'linkedin'>('all');
   
   // React 19: useOptimistic for zero-latency interactions
   const [optimisticData, addOptimisticData] = useOptimistic(
@@ -959,9 +960,39 @@ export default function DashboardClient({
           )}
 
           {/* TAB 2: PUBLISHED ARCHIVE */}
-          {activeTab === 'published' && (
+          {activeTab === 'published' && (() => {
+            const hasTwitter = recentPosts.some((p: any) => (p.planned_platform || 'twitter') === 'twitter');
+            const hasLinkedIn = recentPosts.some((p: any) => (p.planned_platform || 'twitter') === 'linkedin');
+            const filteredPublished =
+              publishedFilter === 'all'
+                ? recentPosts
+                : recentPosts.filter((p: any) => (p.planned_platform || 'twitter') === publishedFilter);
+
+            return (
             <div className="space-y-4">
-              {recentPosts.length === 0 ? (
+              {hasTwitter && hasLinkedIn && (
+                <div className="flex items-center gap-1.5">
+                  {([
+                    { id: 'all', label: 'All' },
+                    { id: 'twitter', label: 'X / Twitter' },
+                    { id: 'linkedin', label: 'LinkedIn' },
+                  ] as const).map(opt => (
+                    <button
+                      key={opt.id}
+                      onClick={() => setPublishedFilter(opt.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                        publishedFilter === opt.id
+                          ? 'bg-zinc-900 text-white'
+                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {filteredPublished.length === 0 ? (
                 <div className="text-center py-16 px-6 bg-white rounded-2xl border border-zinc-200">
                   <div className="w-12 h-12 bg-zinc-100 text-zinc-400 rounded-full flex items-center justify-center mx-auto mb-4">
                     <CheckCircle2 size={24} />
@@ -973,10 +1004,12 @@ export default function DashboardClient({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-4">
-                  {recentPosts.map((post: any) => {
-                    const platform = post.planned_platform || 'twitter';
+                  {filteredPublished.map((post: any) => {
+                    const platform = (post.planned_platform === 'linkedin' ? 'linkedin' : 'twitter') as 'twitter' | 'linkedin';
+                    const isLinkedIn = platform === 'linkedin';
                     const metrics = post.analytics?.metrics;
-                    const isOutlier = Array.isArray(insights?.outlier_ids) && insights.outlier_ids.includes(post.id);
+                    const platformOutliers = insights?.by_platform?.[platform]?.outlier_ids ?? insights?.outlier_ids;
+                    const isOutlier = Array.isArray(platformOutliers) && platformOutliers.includes(post.id);
                     return (
                       <div 
                         key={post.id}
@@ -985,11 +1018,11 @@ export default function DashboardClient({
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-3">
                             <div className="w-8 h-8 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0">
-                              <PlatformIcon platform={platform as 'twitter' | 'linkedin'} className="w-4 h-4" />
+                              <PlatformIcon platform={platform} className="w-4 h-4" />
                             </div>
                             <div>
                               <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-zinc-900 capitalize">{platform}</span>
+                                <span className="text-xs font-bold text-zinc-900 capitalize">{isLinkedIn ? 'LinkedIn' : 'X'}</span>
                                 <span className="text-zinc-300">•</span>
                                 <span className="text-xs text-zinc-500">
                                   {new Date(post.published_at || post.created_at).toLocaleDateString('en-US', { 
@@ -1033,11 +1066,11 @@ export default function DashboardClient({
                                 <Eye size={13} className="text-zinc-400" />
                                 {Number(metrics.impressions || 0).toLocaleString()}
                               </span>
-                              <span className="inline-flex items-center gap-1" title="Likes">
+                              <span className="inline-flex items-center gap-1" title={isLinkedIn ? "Reactions" : "Likes"}>
                                 <Heart size={13} className="text-zinc-400" />
                                 {Number(metrics.likes || 0).toLocaleString()}
                               </span>
-                              <span className="inline-flex items-center gap-1" title="Replies">
+                              <span className="inline-flex items-center gap-1" title={isLinkedIn ? "Comments" : "Replies"}>
                                 <MessageCircle size={13} className="text-zinc-400" />
                                 {Number(metrics.replies || 0).toLocaleString()}
                               </span>
@@ -1045,14 +1078,22 @@ export default function DashboardClient({
                                 <Repeat2 size={13} className="text-zinc-400" />
                                 {Number(metrics.retweets || 0).toLocaleString()}
                               </span>
-                              <span className="inline-flex items-center gap-1" title="Bookmarks">
-                                <Bookmark size={13} className="text-zinc-400" />
-                                {Number(metrics.bookmarks || 0).toLocaleString()}
-                              </span>
+                              {!isLinkedIn && (
+                                <span className="inline-flex items-center gap-1" title="Bookmarks">
+                                  <Bookmark size={13} className="text-zinc-400" />
+                                  {Number(metrics.bookmarks || 0).toLocaleString()}
+                                </span>
+                              )}
+                              {isLinkedIn && metrics.clicks !== undefined && (
+                                <span className="inline-flex items-center gap-1" title="Clicks">
+                                  <ExternalLink size={12} className="text-zinc-400" />
+                                  {Number(metrics.clicks || 0).toLocaleString()}
+                                </span>
+                              )}
                             </div>
                           ) : (
                             <span className="text-[11px] text-zinc-400">
-                              No X metrics synced yet
+                              No metrics synced yet
                             </span>
                           )}
 
@@ -1071,7 +1112,8 @@ export default function DashboardClient({
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Settings Slide-Over Drawer */}

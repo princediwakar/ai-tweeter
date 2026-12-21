@@ -6,7 +6,7 @@ export const syncBrandMetricsDaily = schedules.task({
   id: "sync-brand-metrics-daily",
   cron: "0 4 * * *",
   run: async (payload) => {
-    logger.info("Running daily X metrics sync", { timestamp: payload.timestamp });
+    logger.info("Running daily X & LinkedIn metrics sync", { timestamp: payload.timestamp });
 
     const brandsRes = await sql`
       SELECT DISTINCT brand_profile_id
@@ -23,10 +23,11 @@ export const syncBrandMetricsDaily = schedules.task({
     for (const row of brandsRes.rows) {
       const brandId = row.brand_profile_id as string;
       try {
-        const res = await growthInsightsService.syncBrandTwitterMetrics(brandId);
+        const res = await growthInsightsService.syncAllBrandMetrics(brandId, undefined, 'all');
         totalSynced += res.synced;
-        logger.info(`Synced ${res.synced} posts for brand ${brandId}`, {
-          skipped: res.skipped,
+        logger.info(`Synced ${res.synced} post(s) for brand ${brandId}`, {
+          twitter: res.twitter,
+          linkedin: res.linkedin,
           warning: res.warning,
         });
       } catch (err: any) {

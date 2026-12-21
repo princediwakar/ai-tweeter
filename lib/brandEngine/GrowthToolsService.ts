@@ -8,6 +8,7 @@ import { getDeepseekClientAsync } from '../generationService';
 import { GENERATION_CONFIG } from '../generation/config';
 import { connectedAccountsService } from '../connectedAccounts';
 import { buildTwitterCredentialsFromAccount, getTweetReplies } from '../twitter';
+import { getLinkedInPostComments } from '../linkedin';
 import { refreshTokenIfNeeded } from '../postingService';
 import { generatePostId, savePost } from '../db';
 import { brandProfileService } from './BrandProfileService';
@@ -17,6 +18,19 @@ export interface IntroInputs {
   twoWordRole?: string;
   oddDetail?: string;
   targetConnections?: string;
+}
+
+export interface LinkedInProfileInputs {
+  proofPoint?: string;
+  whoYouHelp?: string;
+  uniqueAngle?: string;
+  featuredGoal?: string;
+}
+
+export interface LinkedInProfileKit {
+  headlines: string[];
+  about: string;
+  featured_ideas: { title: string; angle: string }[];
 }
 
 export interface RemixResult {
@@ -58,14 +72,9 @@ export async function remixWinningPost(postId: string, userId: string): Promise<
   const platform: 'twitter' | 'linkedin' =
     sourcePost.account_platform === 'linkedin' ? 'linkedin' : 'twitter';
 
-  // Best-effort fetch of recent replies to fuel the V2 with commenter gaps / "you forgot"
+  // Best-effort fetch of recent replies/comments to fuel the V2 with commenter gaps / "you forgot"
   let replies: string[] = [];
-  if (
-    platform === 'twitter' &&
-    sourcePost.connected_account_id &&
-    sourcePost.platform_post_id &&
-    /^\d+$/.test(String(sourcePost.platform_post_id))
-  ) {
+  if (platform === 'twitter' && sourcePost.connected_account_id && sourcePost.platform_post_id && /^\d+$/.test(String(sourcePost.platform_post_id))) {
     try {
       const account = await connectedAccountsService.getByIdWithCredentials(
         sourcePost.connected_account_id
@@ -78,17 +87,41 @@ export async function remixWinningPost(postId: string, userId: string): Promise<
     } catch (err) {
       console.warn('[GrowthTools] Could not fetch tweet replies for remix:', err);
     }
+  } else if (
+    platform === 'linkedin' &&
+    sourcePost.connected_account_id &&
+    sourcePost.platform_post_id &&
+    String(sourcePost.platform_post_id).startsWith('urn:li:')
+  ) {
+    try {
+      const account = await connectedAccountsService.getByIdWithCredentials(
+        sourcePost.connected_account_id
+      );
+      if (account && account.platform === 'linkedin') {
+        await refreshTokenIfNeeded(account, 'linkedin');
+        const oauth2Cred = account.credentials.find(c => c.auth_type === 'oauth2' && c.is_active);
+        if (oauth2Cred?.access_token) {
+          replies = await getLinkedInPostComments(String(sourcePost.platform_post_id), {
+            accessToken: oauth2Cred.access_token,
+            refreshToken: oauth2Cred.refresh_token || undefined,
+            expiresAt: oauth2Cred.token_expires_at || undefined,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('[GrowthTools] Could not fetch LinkedIn comments for remix:', err);
+    }
   }
 
   const repliesBlock =
     replies.length > 0
-      ? `REPLIES / COMMENTER FEEDBACK ON THE ORIGINAL (address gaps, pushback, or "you forgot" items):\n${replies.map(r => `- ${r}`).join('\n')}`
-      : 'No recent replies fetched. Sharpen the opening hook, add concrete specificity, and keep the same winning structure.';
+      ? `REPLIES / COMMENTS ON THE ORIGINAL (address gaps, pushback, or "you forgot" items):\n${replies.map(r => `- ${r}`).join('\n')}`
+      : 'No recent replies/comments fetched. Sharpen the opening hook, add concrete specificity, and keep the same winning structure.';
 
   const platformConstraints =
     platform === 'twitter'
       ? 'Twitter: 1 to 3 crisp sentences, strictly under 240 characters.'
-      : 'LinkedIn: 400 to 1,200 characters, clean paragraphs, no single-sentence broetry.';
+      : 'LinkedIn (400 to 1,200 characters): Lines 1–2 under ~180 chars must earn "See more". Use 1–3 sentence paragraphs with clean spacing (NO single-sentence broetry), a saveable concrete takeaway or workflow breakdown, and a grounded peer-experience closing question (never "Agree?" or "Thoughts?").';
 
   const prompt = `You are revising a strong social post into a sharper V2.
 Keep the structural shape and core resonance of the original, but make it tighter, more specific, and better aimed at strangers on the timeline.
@@ -284,4 +317,78 @@ Return ONLY valid JSON:
   return Array.isArray(parsed.intros)
     ? parsed.intros.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 3)
     : [];
+}
+
+export async function generateLinkedInProfileKit(
+  brandProfileId: string,
+  userId: string,
+  inputs: LinkedInProfileInputs = {}
+): Promise<LinkedInProfileKit> {
+  const brand = await brandProfileService.getById(brandProfileId);
+  if (!brand || brand.user_id !== userId) {
+    throw new Error('Brand not found or unauthorized');
+  }
+
+  const prompt = `Create a crisp, high-converting LinkedIn profile kit for this brand/founder.
+
+BRAND: ${brand.brand_name}
+DESCRIPTION: ${brand.brand_description || ''}
+PRIMARY STAKEHOLDER: ${brand.primary_stakeholder_persona || ''}
+ECOSYSTEM DYNAMICS: ${brand.ecosystem_dynamics || ''}
+OPERATING GEOGRAPHY: ${brand.operating_geography || ''}
+VOICE: ${brand.brand_voice || 'Direct, plain English, grounded practitioner. Zero corporate buzzwords.'}
+
+OPTIONAL USER ANCHORS (prioritize if provided):
+- Concrete proof point / number: ${inputs.proofPoint || '(use an honest bracketed placeholder like [N teams] if unknown — never invent metrics)'}
+- Who you help: ${inputs.whoYouHelp || '(infer from primary stakeholder)'}
+- Unique contrarian/specific angle: ${inputs.uniqueAngle || '(infer from ecosystem dynamics)'}
+- Featured section goal: ${inputs.featuredGoal || '(convert profile visitors into followers or relevant conversations)'}
+
+DELIVERABLES:
+1. "headlines": 3 LinkedIn headline variants (each strictly <= 220 characters). Formula: clear identity + who you help + concrete workflow/outcome. No buzzwords ("disrupting", "passionate", "visionary", "guru", "helping X scale Y").
+2. "about": 1 LinkedIn About section (500 to 1,000 characters).
+   - Lines 1–2 (under ~180 chars) must hook before the "See more" fold.
+   - Short 1–3 sentence paragraphs explaining the real frontline problem, what you're building/noticing, and who should connect or DM.
+   - No emojis, no hashtags, no fake humility, no buzzwords.
+3. "featured_ideas": 2 concrete ideas for the LinkedIn Featured section (what post/resource/link to pin to turn profile visits into qualified followers or inbound conversations).
+
+NEVER SAY: ${brand.never_say.join(', ')}
+
+Return ONLY valid JSON:
+{
+  "headlines": ["headline 1", "headline 2", "headline 3"],
+  "about": "Full About text with \\n\\n paragraph breaks",
+  "featured_ideas": [
+    { "title": "Short title", "angle": "1-2 sentence description of what to pin and why it converts" },
+    { "title": "Short title", "angle": "1-2 sentence description of what to pin and why it converts" }
+  ]
+}`;
+
+  const client = await getDeepseekClientAsync();
+  const response = await client.chat.completions.create({
+    model: GENERATION_CONFIG.ai.model,
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.7,
+    response_format: { type: 'json_object' },
+  });
+
+  const raw = response.choices[0]?.message?.content;
+  if (!raw) throw new Error('AI returned no LinkedIn profile kit');
+
+  const parsed = cleanJson(raw);
+  return {
+    headlines: Array.isArray(parsed.headlines)
+      ? parsed.headlines.map((h: unknown) => String(h).trim()).filter(Boolean).slice(0, 3)
+      : [],
+    about: String(parsed.about || '').trim(),
+    featured_ideas: Array.isArray(parsed.featured_ideas)
+      ? parsed.featured_ideas
+          .map((item: any) => ({
+            title: String(item?.title || '').trim(),
+            angle: String(item?.angle || '').trim(),
+          }))
+          .filter((item: { title: string; angle: string }) => item.title && item.angle)
+          .slice(0, 2)
+      : [],
+  };
 }

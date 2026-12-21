@@ -22,6 +22,13 @@ const CONTENT_LENSES = [
   }
 ];
 
+const LINKEDIN_STRUCTURES = [
+  "Saveable Teardown / Checklist: Short 2-line setup before the 'See more' fold, followed by 3–5 concrete, bookmark-worthy takeaways grounded in real numbers or steps, then a grounded closing question about how peers handle it.",
+  "Before → After Workflow Math: Open with the real time/click/cost tax of the old way, contrast it concisely with a simpler pattern, and end with the real trade-off.",
+  "Counterintuitive Rule + Evidence: Lead with a blunt, specific rule in line 1, prove it with 2 short concrete observations from the field, and invite dissenting experiences in the comments.",
+  "Frontline Field Note: A vivid 2–3 paragraph snapshot of what actually happens in the trenches, ending with one specific question practitioners genuinely want to answer."
+];
+
 class BrandPromptBuilder {
   build(plan: PostPlan, persona: Persona, externalContext: string = ''): string {
     const pConfig = (persona.config as Record<string, any>) || {};
@@ -29,9 +36,17 @@ class BrandPromptBuilder {
       ? pConfig.format_rules.join(' | ') 
       : 'Write in first person. Short sentences. Plain English. No emojis or hashtags. Zero corporate fluff.';
 
+    const selectedLinkedInStructure =
+      LINKEDIN_STRUCTURES[Math.floor(Math.random() * LINKEDIN_STRUCTURES.length)];
+
     const platformConstraints = plan.platform === 'twitter' 
       ? `Twitter: 1 to 3 sentences maximum (strictly under 240 characters). Crisp, natural, direct. Write like a real practitioner texting a peer. Make the first line stop the scroll.`
-      : `LinkedIn: 400 to 1,200 characters. Strong opening hook, generous line spacing for readability, vivid contrast or tension, and a resonant conclusion that makes practitioners nod, comment, or share. NO single-sentence broetry, NO corporate platitudes, NO asking the audience for product roadmap advice.`;
+      : `LinkedIn (400 to 1,200 characters):
+- FOLD HOOK: Lines 1–2 (under ~180 characters total) must earn the "See more" click with concrete tension, a specific number, or a sharp frontline observation — zero throat-clearing.
+- RECOMMENDED STRUCTURE: ${selectedLinkedInStructure}
+- DWELL-TIME RHYTHM: 1 to 3 short sentences per paragraph with clean blank lines between paragraphs. NO walls of text, NO fake one-sentence-per-line broetry.
+- COMMENT CLOSER: End with a grounded peer-experience question or crisp takeaway that rewards real practitioner stories — NEVER "Agree?", NEVER "Thoughts?", and NEVER ask for product roadmap/backlog advice.
+- ZERO corporate platitudes, emojis, or hashtags.`;
 
     const sourceText = externalContext 
       ? `EXTERNAL CONTEXT (Use if relevant to the angle):\n${externalContext}`

@@ -105,7 +105,7 @@ class NextPostPlanner {
 
     const [knowledgeContext, performanceContext] = await Promise.all([
       this.buildKnowledgeContext(brand.id),
-      growthInsightsService.getPerformanceContext(brand.id),
+      growthInsightsService.getPerformanceContext(brand.id, platform as 'twitter' | 'linkedin'),
     ]);
 
     return {
@@ -168,7 +168,7 @@ class NextPostPlanner {
 
     const [knowledgeContext, performanceContext] = await Promise.all([
       this.buildKnowledgeContext(brand.id),
-      growthInsightsService.getPerformanceContext(brand.id),
+      growthInsightsService.getPerformanceContext(brand.id, platform as 'twitter' | 'linkedin'),
     ]);
 
     return {
@@ -193,7 +193,7 @@ class NextPostPlanner {
 
     const [knowledgeContext, performanceContext] = await Promise.all([
       this.buildKnowledgeContext(brand.id),
-      growthInsightsService.getPerformanceContext(brand.id),
+      growthInsightsService.getPerformanceContext(brand.id, platform as 'twitter' | 'linkedin'),
     ]);
 
     // Find relevant value proposition for this audience

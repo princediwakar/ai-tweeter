@@ -1,0 +1,10 @@
+{
+  "name": "neon-ai-tweeter",
+  "displayName": "Neon (ai-tweeter)",
+  "description": "Workspace-scoped Neon MCP server for inspecting and managing the ai-tweeter Lakebase Postgres database and branches.",
+  "suggestedPrompts": [
+    "List Neon projects and check which one hit the HTTP 402 quota",
+    "Inspect generation_slots indexes and recent activity on production",
+    "Compare the production Neon project with red-darkness-67073739"
+  ]
+}

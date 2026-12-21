@@ -1,0 +1,10 @@
+{
+  "name": "vercel-ai-tweeter",
+  "displayName": "Vercel (ai-tweeter)",
+  "description": "Project-scoped Vercel MCP server for the ai-tweeter project under the rawkindepic scope.",
+  "suggestedPrompts": [
+    "Check recent runtime errors for ai-tweeter on Vercel",
+    "Inspect production logs for the auth callback error",
+    "List environment variable names for ai-tweeter"
+  ]
+}

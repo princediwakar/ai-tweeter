@@ -421,7 +421,7 @@ export async function generateBrandPost(
   const client = await getDeepseekClientAsync();
   let content = '';
   let parsed = null;
-  let retries = 2;
+  let retries = 1;
 
   while (retries >= 0) {
     try {
@@ -453,10 +453,19 @@ export async function generateBrandPost(
         // Provide feedback for retry
         prompt += `\n\nYOUR PREVIOUS ATTEMPT FAILED BRAND CONSISTENCY:\n${check.violations.join('\n')}\n\nFIX THESE ISSUES IN YOUR NEXT RESPONSE.`;
       }
-    } catch (e) {
+    } catch (e: any) {
       recordFailure();
+      const status = e?.status ?? e?.response?.status;
+      const msg = String(e?.message || '');
+      const isNonRetryable =
+        status === 401 ||
+        status === 402 ||
+        status === 403 ||
+        status === 429 ||
+        /insufficient|quota|balance|billing|unauthorized|rate limit/i.test(msg);
+
       console.error(`[BrandEngine] Generation attempt failed:`, e);
-      if (retries === 0) return null;
+      if (isNonRetryable || retries === 0) return null;
       retries--;
       // Wait before retry
       await new Promise(r => setTimeout(r, 2000));

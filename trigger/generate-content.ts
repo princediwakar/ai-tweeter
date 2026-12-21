@@ -8,7 +8,8 @@ import { brandProfileService } from '@/lib/brandEngine/BrandProfileService';
 
 export const generateAccountContent = task({
   id: "generate-account-content",
-  maxDuration: 3600, // 1 hour max duration
+  maxDuration: 300, // 5 min max duration per batch
+  retry: { maxAttempts: 1 }, // Avoid amplifying AI token spend on failed runs
   run: async (payload: { accountId: string; debugMode?: boolean }) => {
     const { accountId, debugMode = false } = payload;
     

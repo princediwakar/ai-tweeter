@@ -100,17 +100,12 @@ export async function getGenerationBatchInfo(
     };
   }
 
-  const tzResult = await sql`SELECT (NOW() AT TIME ZONE ${activeSchedules[0].timezone})::date as local_date`;
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(tzResult.rows[0].local_date);
-
   const schedulesToGenerate: string[] = [];
 
   for (const schedule of activeSchedules) {
+    const tzResult = await sql`SELECT TO_CHAR(NOW() AT TIME ZONE ${schedule.timezone}, 'YYYY-MM-DD') as local_date`;
+    const today = tzResult.rows[0].local_date as string;
+
     // Check if already generated today first
     const existingSlot = await sql`
       SELECT generation_count FROM generation_slots
@@ -121,11 +116,14 @@ export async function getGenerationBatchInfo(
 
     if (existingSlot.rows[0]?.generation_count >= 1) continue;
 
-    // Atomic insert
+    // Atomic upsert so posting slots with generation_count = 0 don't block generation
+    // and concurrent triggers can only claim generation once.
     const result = await sql`
       INSERT INTO generation_slots (connected_account_id, schedule_id, slot_date, slot_hour, slot_minute, generation_count, posting_count, last_generated_at, created_at, updated_at)
       VALUES (${account.id}, ${schedule.id}, ${today}, 0, 0, 1, 0, NOW(), NOW(), NOW())
-      ON CONFLICT DO NOTHING
+      ON CONFLICT (connected_account_id, schedule_id, slot_date)
+      DO UPDATE SET generation_count = 1, last_generated_at = NOW(), updated_at = NOW()
+      WHERE generation_slots.generation_count = 0
       RETURNING generation_count
     `;
 
@@ -217,13 +215,8 @@ export async function getPostingBatchInfo(twitterHandle: string): Promise<Postin
   if (!activeSchedule) return { should_post: false, personas: [], reason: 'No schedule in posting window' };
 
   const scheduleId = activeSchedule.id;
-  const tzResult = await sql`SELECT (NOW() AT TIME ZONE ${activeSchedule.timezone})::date as local_date`;
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(tzResult.rows[0].local_date);
+  const tzResult = await sql`SELECT TO_CHAR(NOW() AT TIME ZONE ${activeSchedule.timezone}, 'YYYY-MM-DD') as local_date`;
+  const today = tzResult.rows[0].local_date as string;
 
   const postingResult = await sql`
     INSERT INTO generation_slots (connected_account_id, schedule_id, slot_date, slot_hour, slot_minute, posting_count, last_posted_at, created_at, updated_at)

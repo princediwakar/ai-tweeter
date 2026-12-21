@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
           s.posting_times,
           s.days_of_week,
           s.timezone,
+          TO_CHAR(NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata'), 'YYYY-MM-DD') as local_date,
           (EXTRACT(HOUR FROM (NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata'))) * 60 + EXTRACT(MINUTE FROM (NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata')))) as local_minutes,
           EXTRACT(DOW FROM (NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata'))) as local_dow
         FROM connected_accounts a
@@ -58,18 +59,19 @@ export async function GET(request: NextRequest) {
       SELECT 
         pt.account_id as id, 
         pt.name, 
+        pt.local_date,
         array_agg(DISTINCT pt.schedule_id) as schedule_ids
       FROM parsed_times pt
       LEFT JOIN generation_slots gs
         ON gs.connected_account_id = pt.account_id
         AND gs.schedule_id = pt.schedule_id
-        AND gs.slot_date = TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
+        AND gs.slot_date = pt.local_date
         AND gs.posting_count > 0
       WHERE pt.days_of_week @> to_jsonb(pt.local_dow::int)
         AND pt.local_minutes >= pt.start_time 
         AND pt.local_minutes <= pt.end_time
         AND gs.id IS NULL
-      GROUP BY pt.account_id, pt.name
+      GROUP BY pt.account_id, pt.name, pt.local_date
       LIMIT 50
     `;
 
@@ -103,9 +105,9 @@ export async function GET(request: NextRequest) {
           for (const sId of scheduleIds) {
             await sql`
               INSERT INTO generation_slots (connected_account_id, schedule_id, slot_date, slot_hour, slot_minute, generation_count, posting_count, last_posted_at, created_at, updated_at)
-              VALUES (${account.id}, ${sId}, TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD'), 0, 0, 0, 1, NOW(), NOW(), NOW())
+              VALUES (${account.id}, ${sId}, ${account.local_date}, 0, 0, 0, 1, NOW(), NOW(), NOW())
               ON CONFLICT (connected_account_id, schedule_id, slot_date)
-              DO UPDATE SET posting_count = generation_slots.posting_count + 1, last_posted_at = NOW()
+              DO UPDATE SET posting_count = generation_slots.posting_count + 1, last_posted_at = NOW(), updated_at = NOW()
             `;
           }
         }

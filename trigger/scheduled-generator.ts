@@ -4,7 +4,9 @@ import { generateAccountContent } from './generate-content';
 
 export const scheduledGenerator = schedules.task({
   id: "scheduled-generator",
-  cron: "*/5 * * * *",
+  // Run hourly instead of every 5 minutes so Neon can scale to zero between checks
+  cron: "0 * * * *",
+  retry: { maxAttempts: 1 },
   run: async (payload, { ctx }) => {
     logger.info("Running scheduled generator", { timestamp: payload.timestamp });
 
@@ -15,6 +17,7 @@ export const scheduledGenerator = schedules.task({
           s.id as schedule_id,
           s.posting_times,
           s.days_of_week,
+          TO_CHAR(NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata'), 'YYYY-MM-DD') as local_date,
           (EXTRACT(HOUR FROM (NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata'))) * 60 + EXTRACT(MINUTE FROM (NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata')))) as local_minutes,
           EXTRACT(DOW FROM (NOW() AT TIME ZONE COALESCE(s.timezone, 'Asia/Kolkata'))) as local_dow
         FROM connected_accounts a
@@ -31,16 +34,18 @@ export const scheduledGenerator = schedules.task({
         SELECT 
           cl.id,
           cl.schedule_id,
+          cl.local_date,
           cl.local_minutes,
           cl.local_dow,
           cl.days_of_week,
-          jsonb_array_elements_text(cl.posting_times) as posting_time_str
+          jsonb_array_elements_text(CASE WHEN jsonb_typeof(cl.posting_times) = 'array' THEN cl.posting_times ELSE '["08:00"]'::jsonb END) as posting_time_str
         FROM current_local cl
       ),
       parsed_times AS (
         SELECT
           id,
           schedule_id,
+          local_date,
           local_minutes,
           local_dow,
           days_of_week,
@@ -52,12 +57,12 @@ export const scheduledGenerator = schedules.task({
       LEFT JOIN generation_slots gs 
         ON gs.connected_account_id = pt.id 
         AND gs.schedule_id = pt.schedule_id 
-        AND gs.slot_date = TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
+        AND gs.slot_date = pt.local_date
       WHERE pt.days_of_week @> to_jsonb(pt.local_dow::int)
         AND (
           (pt.start_time - pt.local_minutes + 1440) % 1440 <= 60 
         )
-        AND gs.id IS NULL
+        AND COALESCE(gs.generation_count, 0) = 0
       GROUP BY pt.id
     `;
 

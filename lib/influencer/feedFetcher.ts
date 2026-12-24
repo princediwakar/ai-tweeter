@@ -1,6 +1,4 @@
 import { parseStringPromise } from 'xml2js';
-import { JSDOM, VirtualConsole } from 'jsdom';
-import { Readability } from '@mozilla/readability';
 import type { FetchFeedResult, ParsedFeedItem, SourceType } from './types';
 
 const DEFAULT_UA = 'AutoGrowthBot/1.0 (+https://aitweeter.vercel.app)';
@@ -289,6 +287,11 @@ export async function enrichArticleContent(
     });
     if (res.ok) {
       const html = await res.text();
+      // Lazy-load jsdom/readability so Trigger.dev indexing doesn't choke on jsdom's CSS asset path.
+      const [{ JSDOM, VirtualConsole }, { Readability }] = await Promise.all([
+        import('jsdom'),
+        import('@mozilla/readability'),
+      ]);
       const vc = new VirtualConsole();
       vc.on('error', () => {});
       const dom = new JSDOM(html, { url: targetUrl, virtualConsole: vc });

@@ -17,5 +17,8 @@ export default defineConfig({
       randomize: true,
     },
   },
+  build: {
+    external: ["jsdom", "@mozilla/readability", "canvas"],
+  },
   dirs: ["trigger"],
 });

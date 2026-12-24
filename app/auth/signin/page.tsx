@@ -30,17 +30,7 @@ export default function SignInPage() {
       if (result?.error) {
         setError("Invalid email or password.");
       } else {
-        try {
-          const statusRes = await fetch('/api/onboarding/status');
-          const status = await statusRes.json();
-          if (status.completed) {
-            router.push('/');
-          } else {
-            router.push('/onboarding');
-          }
-        } catch {
-          router.push('/');
-        }
+        router.push('/');
         router.refresh();
       }
     } catch (err) {
@@ -55,7 +45,7 @@ export default function SignInPage() {
     setError('');
     
     try {
-      await signIn(provider, { callbackUrl: '/onboarding' });
+      await signIn(provider, { callbackUrl: '/' });
     } catch (err) {
       setError(`Failed to sign in with ${provider}. Please try again.`);
       setOauthLoading(null);

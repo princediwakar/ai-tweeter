@@ -4,7 +4,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
 import { LogOut, User, ChevronDown, Zap, Shield, FileText } from 'lucide-react';
 
 function UserDropdown({ user }: { user: any }) {
@@ -80,22 +79,6 @@ function UserDropdown({ user }: { user: any }) {
 
 export default function NavigationLayout({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
-  const pathname = usePathname();
-  const router = useRouter();
-
-  useEffect(() => {
-    if (status !== 'authenticated') return;
-    if (pathname === '/onboarding') return;
-
-    fetch('/api/onboarding/status')
-      .then(r => r.json())
-      .then(data => {
-        if (!data.completed) {
-          router.push('/onboarding');
-        }
-      })
-      .catch(() => {});
-  }, [status, pathname, router]);
 
   if (status === 'loading') {
     return (

@@ -1,1439 +1,1179 @@
-"use client";
+'use client';
 
-import { useState, useEffect, useOptimistic, startTransition } from "react";
-import { useSession } from "next-auth/react";
-import NavigationLayout from "@/components/NavigationLayout";
-import { 
-  Calendar, 
-  Layers, 
-  Activity, 
-  Settings, 
-  Zap, 
-  Link2, 
-  CheckCircle2, 
-  Trash2, 
-  Edit2, 
-  RefreshCw, 
-  CalendarDays, 
-  X, 
-  Check, 
-  Clock, 
-  Sliders, 
-  Plus, 
+import { useState, useEffect } from 'react';
+import NavigationLayout from '@/components/NavigationLayout';
+import { PlatformIcon } from '@/components/ui/PlatformIcon';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
   ExternalLink,
-  BookOpen,
-  Sparkles,
-  ArrowRight,
-  Flame,
-  Eye,
-  Heart,
-  MessageCircle,
-  Repeat2,
-  Bookmark
-} from "lucide-react";
-import { toast } from "sonner";
-import Link from "next/link";
-import { PlatformIcon } from "@/components/ui/PlatformIcon";
-import { GrowthPanel } from "@/components/GrowthPanel";
+  ListChecks,
+  Plus,
+  RefreshCw,
+  Rss,
+  Send,
+  Settings,
+  Trash2,
+  X,
+  Edit2,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import type {
+  Influencer,
+  InfluencerPost,
+  InfluencerSource,
+  SourceType,
+} from '@/lib/influencer/types';
 
-export default function DashboardClient({ 
-  initialData, 
-  initialAccounts 
-}: { 
-  initialData: any; 
-  initialAccounts: any; 
+interface AccountOption {
+  id: string;
+  platform: 'twitter' | 'linkedin';
+  name: string;
+  account_username: string;
+  platform_user_id: string | null;
+}
+
+interface DashboardPayload {
+  influencers: Influencer[];
+  influencer: Influencer | null;
+  sources: InfluencerSource[];
+  queue: InfluencerPost[];
+  posted: InfluencerPost[];
+  accounts: {
+    twitter: AccountOption[];
+    linkedin: AccountOption[];
+  };
+}
+
+interface OAuthNotice {
+  status: string;
+  platform: string;
+  handle: string;
+  message: string;
+}
+
+const DAY_LABELS = [
+  { id: 0, label: 'Sun' },
+  { id: 1, label: 'Mon' },
+  { id: 2, label: 'Tue' },
+  { id: 3, label: 'Wed' },
+  { id: 4, label: 'Thu' },
+  { id: 5, label: 'Fri' },
+  { id: 6, label: 'Sat' },
+];
+
+function formatDateTime(iso: string | null, tz: string): string {
+  if (!iso) return '—';
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: tz || 'Asia/Kolkata',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+}
+
+function getLivePostUrl(post: InfluencerPost): string | null {
+  const id = post.platform_post_id;
+  if (!id || id.startsWith('mock-')) return null;
+  if (post.platform === 'twitter' && /^\d+$/.test(id)) {
+    return `https://x.com/i/web/status/${id}`;
+  }
+  if (post.platform === 'linkedin' && id.startsWith('urn:li:')) {
+    return `https://www.linkedin.com/feed/update/${encodeURIComponent(id)}`;
+  }
+  return null;
+}
+
+export default function DashboardClient({
+  initialData,
+  oauthNotice,
+}: {
+  initialData: DashboardPayload;
+  oauthNotice: OAuthNotice | null;
 }) {
-  const { data: session } = useSession();
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<any>(initialData);
-  const [activeBrandId, setActiveBrandId] = useState<string | null>(null);
-  const [isFirstRender, setIsFirstRender] = useState(true);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [expandedPosts, setExpandedPosts] = useState<Set<number>>(new Set());
-  
-  // Tab state: 'upcoming' vs 'published'
-  const [activeTab, setActiveTab] = useState<'upcoming' | 'published'>('upcoming');
-  
-  // Drawer state for settings
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'accounts' | 'voice' | 'diet'>('accounts');
-
-  // UI State for in-place editing
+  const [data, setData] = useState<DashboardPayload>(initialData);
+  const [tab, setTab] = useState<'queue' | 'posted' | 'sources'>('queue');
+  const [isRunning, setIsRunning] = useState(false);
+  const [busyPostId, setBusyPostId] = useState<string | null>(null);
+  const [busySourceId, setBusySourceId] = useState<string | null>(null);
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [editContent, setEditContent] = useState('');
-  const [reschedulingPostId, setReschedulingPostId] = useState<string | null>(null);
-  const [rescheduleDate, setRescheduleDate] = useState('');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [socialAccounts, setSocialAccounts] = useState<any>(initialAccounts);
-  const [feedbackPrompt, setFeedbackPrompt] = useState<{postId: string, content: string} | null>(null);
-  const [feedbackLoading, setFeedbackLoading] = useState(false);
-  const [autopilotModal, setAutopilotModal] = useState(false);
-  const [newSourceUrl, setNewSourceUrl] = useState('');
-  const [addingSource, setAddingSource] = useState(false);
-  const [isDeletingBrand, setIsDeletingBrand] = useState(false);
-  const [openHooksPostId, setOpenHooksPostId] = useState<string | null>(null);
-  const [remixingPostId, setRemixingPostId] = useState<string | null>(null);
-  const [publishedFilter, setPublishedFilter] = useState<'all' | 'twitter' | 'linkedin'>('all');
-  
-  // React 19: useOptimistic for zero-latency interactions
-  const [optimisticData, addOptimisticData] = useOptimistic(
-    data,
-    (state: any, action: { type: string, payload: any }) => {
-      if (!state) return state;
-      switch (action.type) {
-        case 'delete_post':
-          return {
-            ...state,
-            upcomingPosts: state.upcomingPosts?.filter((p: any) => p.id !== action.payload),
-            recentPosts: state.recentPosts?.filter((p: any) => p.id !== action.payload)
-          };
-        default:
-          return state;
-      }
-    }
-  );
+  const [editText, setEditText] = useState('');
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [seedStarter, setSeedStarter] = useState(true);
+  const [isCreating, setIsCreating] = useState(false);
+
+  // Add source form state
+  const [sourceType, setSourceType] = useState<SourceType>('rss');
+  const [sourceLabel, setSourceLabel] = useState('');
+  const [sourceValue, setSourceValue] = useState('');
+  const [isAddingSource, setIsAddingSource] = useState(false);
+
+  // Settings form state (synced whenever active influencer changes)
+  const inf = data.influencer;
+  const [formLens, setFormLens] = useState(inf?.industry_lens || '');
+  const [formVoice, setFormVoice] = useState(inf?.voice_rules || '');
+  const [formTime, setFormTime] = useState(inf?.posting_times?.[0] || '09:00');
+  const [formDays, setFormDays] = useState<number[]>(inf?.days_of_week || [1, 2, 3, 4, 5]);
+  const [formTz, setFormTz] = useState(inf?.timezone || 'Asia/Kolkata');
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   useEffect(() => {
-    if (isFirstRender && !activeBrandId) {
-      setIsFirstRender(false);
-      return;
-    }
-    async function fetchDashboardData() {
-      try {
-        setLoading(true);
-        const url = activeBrandId ? `/api/dashboard?brandId=${activeBrandId}` : "/api/dashboard";
-        const res = await fetch(url);
-        const json = await res.json();
-        if (json.error) {
-          toast.error(json.error);
-        } else {
-          setData(json);
-        }
-      } catch (error) {
-        console.error("Failed to fetch dashboard data:", error);
-      } finally {
-        setLoading(false);
-      }
-    }
+    setFormLens(inf?.industry_lens || '');
+    setFormVoice(inf?.voice_rules || '');
+    setFormTime(inf?.posting_times?.[0] || '09:00');
+    setFormDays(inf?.days_of_week || [1, 2, 3, 4, 5]);
+    setFormTz(inf?.timezone || 'Asia/Kolkata');
+  }, [inf?.id, inf?.updated_at]);
 
-    async function fetchSocialAccounts() {
-      try {
-        const res = await fetch("/api/social-accounts");
-        const json = await res.json();
-        if (json.success) {
-          setSocialAccounts(json.accounts);
-        }
-      } catch (error) {
-        console.error("Failed to fetch social accounts:", error);
-      }
-    }
-
-    fetchDashboardData();
-    fetchSocialAccounts();
-  }, [activeBrandId]);
-
-  // Auto-poll when content is being generated
   useEffect(() => {
-    const needsPolling = optimisticData?.upcomingPosts?.some((p: any) => !p.content) || isGenerating;
-    
-    if (!needsPolling) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const url = activeBrandId ? `/api/dashboard?brandId=${activeBrandId}` : "/api/dashboard";
-        const res = await fetch(url);
-        const json = await res.json();
-        if (!json.error) {
-          setData(json);
-          // Auto-turn off generating state if posts are populated
-          if (isGenerating && json.upcomingPosts?.length > 0 && !json.upcomingPosts.some((p: any) => !p.content)) {
-            setIsGenerating(false);
-          }
-        }
-      } catch (err) {}
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, [data, activeBrandId, isGenerating]);
-
-  if (loading && !data) {
-    return (
-      <NavigationLayout>
-        <div className="w-full max-w-5xl mx-auto space-y-8 flex items-center justify-center min-h-[50vh]">
-          <div className="flex flex-col items-center text-zinc-400 gap-3">
-            <Sparkles className="h-6 w-6 animate-pulse text-zinc-900" />
-            <p className="text-xs uppercase tracking-wider font-semibold text-zinc-400">Loading your posts...</p>
-          </div>
-        </div>
-      </NavigationLayout>
-    );
-  }
-
-  if (!data?.brandProfile) {
-    return (
-      <NavigationLayout>
-        <div className="w-full max-w-xl mx-auto py-24 text-center space-y-6">
-          <div className="w-14 h-14 bg-zinc-100 text-zinc-900 rounded-2xl flex items-center justify-center mx-auto border border-zinc-200 shadow-sm">
-            <Sparkles size={24} />
-          </div>
-          <h1 className="text-3xl font-bold text-zinc-900 tracking-tight">Welcome to AutoGrowth</h1>
-          <p className="text-zinc-500 max-w-md mx-auto text-sm leading-relaxed">
-            Your personal AI social media assistant. Tell us about your website or newsletter, and we'll start drafting posts that sound like you.
-          </p>
-          <div>
-            <Link href="/onboarding" className="inline-flex items-center gap-2 px-6 py-3 bg-zinc-900 text-white font-semibold rounded-xl hover:bg-zinc-800 transition shadow-sm text-sm">
-              Get started <ArrowRight size={16} />
-            </Link>
-          </div>
-        </div>
-      </NavigationLayout>
-    );
-  }
-
-  const { brandProfile, allBrands, pillars, upcomingPosts = [], recentPosts = [], schedule, sources = [], insights = null } = optimisticData || {};
-  const toneArray = Array.isArray(brandProfile.tone_of_voice) ? brandProfile.tone_of_voice : [];
-  const hasConnectedAccounts = !!brandProfile.twitter_account_id || !!brandProfile.linkedin_account_id;
-
-  const formatScheduleTime = (times?: any, index: number = 0) => {
-    if (!times) return '8:00 AM';
-    let timeStr = '08:00';
-    if (Array.isArray(times) && times.length > 0) {
-      timeStr = times[index % times.length];
-    } else if (typeof times === 'string') {
-      try {
-        const parsed = JSON.parse(times);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          timeStr = parsed[index % parsed.length];
-        }
-      } catch (e) {
-        timeStr = times; // might be just "08:00"
-      }
+    if (!oauthNotice) return;
+    if (oauthNotice.status === 'success') {
+      toast.success(`Connected ${oauthNotice.platform}${oauthNotice.handle ? ` (${oauthNotice.handle})` : ''}`);
+    } else if (oauthNotice.status === 'error') {
+      toast.error(oauthNotice.message || `Failed to connect ${oauthNotice.platform}`);
     }
-    const [hStr, mStr] = timeStr.split(':');
-    const hours = parseInt(hStr, 10);
-    const mins = parseInt(mStr, 10);
-    const period = hours >= 12 ? 'PM' : 'AM';
-    const displayHours = hours % 12 || 12;
-    const displayMins = mins < 10 ? `0${mins}` : mins;
-    return `${displayHours}:${displayMins} ${period}`;
+    window.history.replaceState({}, '', '/');
+  }, [oauthNotice]);
+
+  const refresh = async (influencerId?: string) => {
+    const id = influencerId || inf?.id;
+    const url = id ? `/api/influencer?id=${encodeURIComponent(id)}` : '/api/influencer';
+    const res = await fetch(url, { cache: 'no-store' });
+    const json = await res.json();
+    if (!res.ok || json.error) {
+      throw new Error(json.error || 'Failed to refresh dashboard');
+    }
+    setData(json);
   };
 
-  const formatPostDate = (dateStr: string) => {
-    const postDate = new Date(dateStr);
-    const today = new Date();
-    const tomorrow = new Date();
-    tomorrow.setDate(today.getDate() + 1);
-
-    if (postDate.toDateString() === today.toDateString()) {
-      return 'Today';
-    }
-    if (postDate.toDateString() === tomorrow.toDateString()) {
-      return 'Tomorrow';
-    }
-    return postDate.toLocaleDateString('en-US', { 
-      weekday: 'short', 
-      month: 'short', 
-      day: 'numeric' 
-    });
-  };
-
-  const refreshDashboard = async () => {
-    const url = activeBrandId ? `/api/dashboard?brandId=${activeBrandId}` : "/api/dashboard";
-    const dashRes = await fetch(url);
-    setData(await dashRes.json());
-  };
-
-  const handleForceGenerate = async () => {
-    if (!data?.brandProfile?.id) return;
+  const handleCreate = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const name = newName.trim() || 'Indian Startups Desk';
     try {
-      setIsGenerating(true);
-      const res = await fetch('/api/engine/force-generate', {
+      setIsCreating(true);
+      const res = await fetch('/api/influencer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brandId: data.brandProfile.id })
+        body: JSON.stringify({ name, seedStarterFeeds: seedStarter }),
       });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      
-      toast.success('Drafting your next batch of posts...');
-      await refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to draft posts');
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || 'Failed to create');
+      toast.success(`Created "${json.influencer.name}"`);
+      setShowCreateModal(false);
+      setNewName('');
+      await refresh(json.influencer.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to create influencer');
     } finally {
-      setIsGenerating(false);
+      setIsCreating(false);
     }
   };
 
-  const handleUpdateBrand = async (brandId: string, updates: any) => {
+  const handleRunNow = async () => {
+    if (!inf) return;
     try {
-      setIsProcessing(true);
-      const res = await fetch(`/api/brand-profiles/${brandId}`, {
+      setIsRunning(true);
+      const res = await fetch(`/api/influencer/${inf.id}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      await refresh(inf.id);
+      if (!res.ok || !json.success) {
+        toast.error(json.error || 'Run failed');
+        return;
+      }
+      toast.success(
+        `Drafted ${json.createdPosts.length} post(s) from "${json.pickedItem?.title || 'source'}"`
+      );
+      setTab('queue');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Run failed');
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const handleToggleAutonomy = async () => {
+    if (!inf) return;
+    const next = inf.autonomy_mode === 'auto' ? 'review' : 'auto';
+    try {
+      const res = await fetch(`/api/influencer/${inf.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates)
+        body: JSON.stringify({ autonomy_mode: next }),
       });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      toast.success('Settings saved!');
-      await refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update settings');
-    } finally { 
-      setIsProcessing(false); 
-    }
-  };
-
-  const handleDeleteBrand = async () => {
-    if (!brandProfile?.id) return;
-    const confirmed = confirm(
-      `Are you sure you want to delete "${brandProfile.name}"? This will permanently delete all upcoming posts and settings for this brand. This cannot be undone.`
-    );
-    if (!confirmed) return;
-
-    try {
-      setIsDeletingBrand(true);
-      const res = await fetch(`/api/brand-profiles/${brandProfile.id}`, {
-        method: 'DELETE',
-      });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-
-      toast.success('Brand deleted');
-      setSettingsOpen(false);
-
-      const remainingBrands = (allBrands || []).filter((b: any) => b.id !== brandProfile.id);
-      if (remainingBrands.length > 0) {
-        setActiveBrandId(remainingBrands[0].id);
-      } else {
-        window.location.href = '/onboarding';
-      }
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete brand');
-    } finally {
-      setIsDeletingBrand(false);
-    }
-  };
-
-  const handleDeletePost = async (calendarId: string) => {
-    if (!confirm('Are you sure you want to remove this post?')) return;
-    
-    // React 19 Optimistic UI update
-    startTransition(() => {
-      addOptimisticData({ type: 'delete_post', payload: calendarId });
-    });
-
-    try {
-      const res = await fetch(`/api/engine/calendar/${calendarId}`, { method: 'DELETE' });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      toast.success('Post removed');
-      
-      // Sync with server in background
-      refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete post');
-    }
-  };
-
-  const handleRegeneratePost = async (calendarId: string) => {
-    try {
-      setIsProcessing(true);
-      const res = await fetch(`/api/engine/calendar/${calendarId}/regenerate`, { method: 'POST' });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      toast.success('Writing a new draft...');
-      await refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to rewrite post');
-    } finally { setIsProcessing(false); }
-  };
-
-  const handleApprovePost = async (calendarId: string) => {
-    try {
-      setIsProcessing(true);
-      const res = await fetch(`/api/engine/calendar/${calendarId}/approve`, { method: 'POST' });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      
-      toast.success('Post approved and scheduled!');
-      await refreshDashboard();
-      
-      if (result.consecutive_approved >= 5 && data.brandProfile.autonomy_mode === 'copilot') {
-        setAutopilotModal(true);
-      }
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to approve post');
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handleUpdatePost = async (calendarId: string, updates: { content?: string, planned_date?: string }) => {
-    try {
-      setIsProcessing(true);
-      const res = await fetch(`/api/engine/calendar/${calendarId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates)
-      });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      if (updates.content) {
-        setFeedbackPrompt({ postId: calendarId, content: updates.content });
-      } else {
-        toast.success('Post updated!');
-      }
-      
-      setEditingPostId(null);
-      setReschedulingPostId(null);
-      await refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update post');
-    } finally { setIsProcessing(false); }
-  };
-
-  const handleSaveFeedback = async (remember: boolean) => {
-    if (!feedbackPrompt) return;
-    try {
-      setFeedbackLoading(true);
-      if (remember) {
-        const currentInstructions = brandProfile.custom_instructions || '';
-        const newInstructions = currentInstructions ? `${currentInstructions}\n- Adjusted style based on user edit on ${new Date().toLocaleDateString()}` : `- Adjusted style based on user edit on ${new Date().toLocaleDateString()}`;
-        
-        await fetch(`/api/brand-profiles/${brandProfile.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ custom_instructions: newInstructions })
-        });
-        toast.success('Saved your writing preference!');
-        await refreshDashboard();
-      }
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || 'Failed to update mode');
+      toast.success(next === 'auto' ? 'Switched to Auto-Post mode' : 'Switched to Review mode');
+      await refresh(inf.id);
     } catch (err) {
-      toast.error('Failed to save preference');
-    } finally {
-      setFeedbackLoading(false);
-      setFeedbackPrompt(null);
+      toast.error(err instanceof Error ? err.message : 'Failed to update mode');
     }
   };
 
-  const handleAddSource = async () => {
-    if (!newSourceUrl) return;
+  const handleSaveSettings = async () => {
+    if (!inf) return;
     try {
-      setAddingSource(true);
-      const res = await fetch('/api/knowledge-sources', {
+      setIsSavingSettings(true);
+      const res = await fetch(`/api/influencer/${inf.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          industry_lens: formLens,
+          voice_rules: formVoice,
+          posting_times: [formTime || '09:00'],
+          days_of_week: formDays,
+          timezone: formTz || 'Asia/Kolkata',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || 'Failed to save');
+      toast.success('Settings saved');
+      await refresh(inf.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save settings');
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
+  const handleUpdateAccountLink = async (platform: 'twitter' | 'linkedin', value: string) => {
+    if (!inf) return;
+    const body =
+      platform === 'twitter'
+        ? { twitter_account_id: value || null }
+        : value
+        ? {
+            linkedin_account_id: value.split('|')[0],
+            linkedin_platform_id: value.split('|')[1] || null,
+          }
+        : { linkedin_account_id: null, linkedin_platform_id: null };
+
+    try {
+      const res = await fetch(`/api/influencer/${inf.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || 'Failed to link account');
+      toast.success('Account updated');
+      await refresh(inf.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to link account');
+    }
+  };
+
+  const handleAddSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inf || !sourceValue.trim()) return;
+    try {
+      setIsAddingSource(true);
+      const res = await fetch(`/api/influencer/${inf.id}/sources`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brand_profile_id: brandProfile.id, url: newSourceUrl })
+        body: JSON.stringify({
+          type: sourceType,
+          label: sourceLabel.trim() || sourceValue.trim(),
+          url_or_query: sourceValue.trim(),
+        }),
       });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      
-      toast.success('Link added! We will use this to draft future posts.');
-      setNewSourceUrl('');
-      await refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to add link');
-    } finally {
-      setAddingSource(false);
-    }
-  };
-
-  const handleDeleteSource = async (id: string) => {
-    if (!confirm('Are you sure you want to remove this link?')) return;
-    try {
-      const res = await fetch(`/api/knowledge-sources/${id}`, { method: 'DELETE' });
-      const result = await res.json();
-      if (result.error) throw new Error(result.error);
-      
-      toast.success('Link removed');
-      await refreshDashboard();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to remove link');
-    }
-  };
-
-  const handleRemixPost = async (postId: string) => {
-    try {
-      setRemixingPostId(postId);
-      const res = await fetch(`/api/engine/posts/${postId}/remix`, { method: 'POST' });
-      const result = await res.json();
-      if (!res.ok || result.error) throw new Error(result.error || 'Failed to remix post');
-      toast.success(
-        result.replies_used > 0
-          ? `V2 draft created using ${result.replies_used} repl${result.replies_used === 1 ? 'y' : 'ies'}!`
-          : 'V2 draft created in Upcoming for review!'
-      );
-      await refreshDashboard();
-      setActiveTab('upcoming');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to remix post');
-    } finally {
-      setRemixingPostId(null);
-    }
-  };
-
-  const handleApplyHookToEdit = (post: any, hook: string) => {
-    const current = String(post.content || '');
-    const newlineIdx = current.indexOf('\n');
-    let nextContent: string;
-    if (newlineIdx !== -1) {
-      nextContent = `${hook}${current.slice(newlineIdx)}`;
-    } else {
-      const firstSentenceEnd = current.search(/[.!?]\s+/);
-      if (firstSentenceEnd !== -1) {
-        nextContent = `${hook} ${current.slice(firstSentenceEnd + 2).trimStart()}`;
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || 'Failed to add source');
+      if (json.testResult?.error) {
+        toast.error(`Added, but fetch failed: ${json.testResult.error}`);
       } else {
-        nextContent = hook;
+        toast.success(`Added feed (${json.testResult?.fetched ?? 0} items fetched)`);
       }
+      setSourceLabel('');
+      setSourceValue('');
+      await refresh(inf.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to add source');
+    } finally {
+      setIsAddingSource(false);
     }
-    setEditContent(nextContent);
-    setEditingPostId(post.id);
-    setOpenHooksPostId(null);
   };
+
+  const handleTestSource = async (sourceId: string) => {
+    if (!inf) return;
+    try {
+      setBusySourceId(sourceId);
+      const res = await fetch(`/api/influencer/${inf.id}/sources/${sourceId}/test`, { method: 'POST' });
+      const json = await res.json();
+      if (json.error) {
+        toast.error(`Feed error: ${json.error}`);
+      } else {
+        toast.success(`OK — fetched ${json.fetched} items (${json.inserted} new)`);
+      }
+      await refresh(inf.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Test failed');
+    } finally {
+      setBusySourceId(null);
+    }
+  };
+
+  const handleDeleteSource = async (sourceId: string) => {
+    if (!inf || !confirm('Remove this source?')) return;
+    try {
+      setBusySourceId(sourceId);
+      const res = await fetch(`/api/influencer/${inf.id}/sources/${sourceId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to remove source');
+      toast.success('Source removed');
+      await refresh(inf.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to remove source');
+    } finally {
+      setBusySourceId(null);
+    }
+  };
+
+  const handlePostAction = async (
+    postId: string,
+    action: 'approve' | 'save' | 'delete' | 'next-topic' | 'publish-now'
+  ) => {
+    if (action === 'delete' && !confirm('Delete this post?')) return;
+    try {
+      setBusyPostId(postId);
+      let res: Response;
+      if (action === 'approve') {
+        res = await fetch(`/api/influencer/posts/${postId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'ready' }),
+        });
+      } else if (action === 'save') {
+        res = await fetch(`/api/influencer/posts/${postId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: editText }),
+        });
+      } else if (action === 'delete') {
+        res = await fetch(`/api/influencer/posts/${postId}`, { method: 'DELETE' });
+      } else if (action === 'next-topic') {
+        res = await fetch(`/api/influencer/posts/${postId}/next-topic`, { method: 'POST' });
+      } else {
+        res = await fetch(`/api/influencer/posts/${postId}/publish-now`, { method: 'POST' });
+      }
+      const json = await res.json();
+      if (!res.ok || json.error || json.success === false) {
+        throw new Error(json.error || 'Action failed');
+      }
+
+      if (action === 'approve') toast.success('Approved — queued for publishing');
+      if (action === 'save') {
+        toast.success('Draft saved');
+        setEditingPostId(null);
+      }
+      if (action === 'delete') toast.success('Deleted');
+      if (action === 'next-topic') toast.success(`Swapped to "${json.pickedItem?.title || 'next topic'}"`);
+      if (action === 'publish-now') toast.success('Published live!');
+      await refresh(inf?.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Action failed');
+      await refresh(inf?.id).catch(() => {});
+    } finally {
+      setBusyPostId(null);
+    }
+  };
+
+  const handleDeleteInfluencer = async () => {
+    if (!inf || !confirm(`Delete "${inf.name}" and all its feeds and drafts?`)) return;
+    try {
+      const res = await fetch(`/api/influencer/${inf.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete');
+      toast.success('Deleted');
+      const next = data.influencers.find((x) => x.id !== inf.id);
+      await refresh(next?.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete');
+    }
+  };
+
+  // Empty state: 1-click setup
+  if (!inf) {
+    return (
+      <NavigationLayout>
+        <div className="max-w-lg mx-auto py-16">
+          <div className="bg-white border border-zinc-200 rounded-2xl p-8 shadow-sm space-y-6">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-zinc-900">
+                Create an Industry Account
+              </h1>
+              <p className="text-sm text-zinc-500 mt-1.5">
+                Feed in RSS, Google News, or Reddit RSS sources. AutoGrowth fetches articles, picks one sharp story, and drafts grounded X & LinkedIn posts.
+              </p>
+            </div>
+            <form onSubmit={handleCreate} className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-zinc-700 block mb-1.5">
+                  Account Name
+                </label>
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Indian Startups Desk"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-xl outline-none focus:ring-2 focus:ring-zinc-900"
+                />
+              </div>
+              <label className="flex items-start gap-2.5 text-xs text-zinc-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={seedStarter}
+                  onChange={(e) => setSeedStarter(e.target.checked)}
+                  className="mt-0.5 rounded border-zinc-300"
+                />
+                <span>
+                  Seed 5 verified Indian startup feeds (YourStory, Inc42, Finshots, Entrackr, Google News)
+                </span>
+              </label>
+              <button
+                type="submit"
+                disabled={isCreating}
+                className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold rounded-xl transition disabled:opacity-50"
+              >
+                {isCreating ? 'Setting up & testing feeds...' : 'Create Account'}
+              </button>
+            </form>
+          </div>
+        </div>
+      </NavigationLayout>
+    );
+  }
+
+  const healthySources = data.sources.filter((s) => s.last_fetched_at && !s.last_error).length;
+  const failedSourcesCount = data.sources.filter((s) => Boolean(s.last_error)).length;
+  const draftCount = data.queue.filter((p) => p.status === 'draft').length;
+  const readyCount = data.queue.filter((p) => p.status === 'ready').length;
+  const failedCount = data.queue.filter((p) => p.status === 'failed').length;
 
   return (
     <NavigationLayout>
-      <div className="w-full max-w-6xl mx-auto space-y-8 pb-20">
-        
-        {/* Brand Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-zinc-200/80">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-zinc-900 text-white flex items-center justify-center shadow-sm overflow-hidden shrink-0 border border-zinc-800">
-              {brandProfile.brand_url ? (
-                <img 
-                  src={`https://www.google.com/s2/favicons?domain=${brandProfile.brand_url}&sz=64`} 
-                  alt="Brand Icon" 
-                  className="w-full h-full object-cover" 
-                />
-              ) : (
-                <Activity size={22} />
-              )}
+      <div className="max-w-5xl mx-auto space-y-6 pb-20">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-zinc-200">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-zinc-900 text-white flex items-center justify-center shrink-0">
+              <Rss size={18} />
             </div>
-
             <div>
-              <div className="flex items-center gap-3">
-                <h1 className="text-2xl font-bold text-zinc-900 tracking-tight">{brandProfile.name}</h1>
-                {allBrands && allBrands.length > 1 && (
-                  <select 
-                    className="bg-zinc-100 hover:bg-zinc-200 border-none text-xs font-semibold rounded-lg px-2.5 py-1 focus:ring-2 focus:ring-zinc-900 outline-none cursor-pointer text-zinc-700 transition"
-                    value={brandProfile.id}
-                    onChange={(e) => setActiveBrandId(e.target.value)}
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-xl font-bold text-zinc-900 tracking-tight">{inf.name}</h1>
+                {data.influencers.length > 1 && (
+                  <select
+                    value={inf.id}
+                    onChange={(e) => refresh(e.target.value)}
+                    className="bg-zinc-100 text-xs font-semibold rounded-lg px-2 py-1 text-zinc-700 outline-none"
                   >
-                    {allBrands.map((b: any) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
+                    {data.influencers.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 )}
               </div>
-
-              <div className="flex items-center gap-3 text-xs text-zinc-500 mt-1">
-                <span className="font-medium text-zinc-600">{brandProfile.industry || 'Business'}</span>
-                {brandProfile.brand_url && (
-                  <>
-                    <span>•</span>
-                    <a 
-                      href={brandProfile.brand_url.startsWith('http') ? brandProfile.brand_url : `https://${brandProfile.brand_url}`} 
-                      target="_blank" 
-                      rel="noopener noreferrer" 
-                      className="text-zinc-500 hover:text-zinc-900 transition underline underline-offset-2"
-                    >
-                      {brandProfile.brand_url.replace(/^https?:\/\//, '')}
-                    </a>
-                  </>
-                )}
-              </div>
+              <p className="text-xs text-zinc-500 mt-0.5 line-clamp-1">
+                {data.sources.length} feed(s) · {inf.posting_times?.[0] || '09:00'} {inf.timezone}
+              </p>
             </div>
           </div>
 
-          {/* Action Center */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Link 
-              href="/onboarding?new=true" 
-              className="px-3.5 py-2 bg-white border border-zinc-200 text-xs font-semibold rounded-xl text-zinc-700 hover:bg-zinc-50 transition shadow-sm"
-            >
-              + New Brand
-            </Link>
-
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => setSettingsOpen(true)}
-              className="flex items-center gap-2 px-3.5 py-2 bg-white border border-zinc-200 text-xs font-semibold rounded-xl text-zinc-700 hover:bg-zinc-50 transition shadow-sm"
+              onClick={() => setShowCreateModal(true)}
+              className="px-3 py-2 text-xs font-semibold bg-white border border-zinc-200 rounded-xl text-zinc-700 hover:bg-zinc-50 flex items-center gap-1"
             >
-              <Settings size={14} className="text-zinc-500" />
-              Settings
-              {sources.length > 0 && (
-                <span className="w-2 h-2 rounded-full bg-blue-500" />
-              )}
+              <Plus size={14} /> New
             </button>
-
-            <button 
-              onClick={handleForceGenerate}
-              disabled={isGenerating || !hasConnectedAccounts}
-              title={!hasConnectedAccounts ? "Connect an account in Settings first" : ""}
-              className="flex items-center gap-2 px-4 py-2 bg-zinc-900 text-white text-xs font-semibold rounded-xl hover:bg-zinc-800 transition shadow-sm disabled:opacity-50"
+            <button
+              onClick={handleToggleAutonomy}
+              className={`px-3 py-2 text-xs font-semibold rounded-xl border transition ${
+                inf.autonomy_mode === 'auto'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+              }`}
+              title="Toggle between Review every draft vs Auto-post"
             >
-              <Sparkles size={14} className={isGenerating ? "animate-spin" : ""} />
-              {isGenerating ? 'Drafting posts...' : 'Draft New Posts'}
+              {inf.autonomy_mode === 'auto' ? 'Auto-Post' : 'Review Mode'}
+            </button>
+            <button
+              onClick={handleRunNow}
+              disabled={isRunning || data.sources.length === 0}
+              className="px-4 py-2 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl flex items-center gap-2 disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isRunning ? 'animate-spin' : ''} />
+              {isRunning ? 'Fetching & drafting...' : 'Run Now'}
             </button>
           </div>
         </div>
 
-        {/* Clear Overview Bar */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-sm">
-            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Publishing</span>
-            <div className="flex items-center justify-between mt-1.5">
-              <span className="text-sm font-bold text-zinc-900">
-                {brandProfile.autonomy_mode === 'autopilot' ? 'Post Automatically' : 'Review Each Post'}
-              </span>
-              <button
-                onClick={() => handleUpdateBrand(brandProfile.id, { 
-                  autonomy_mode: brandProfile.autonomy_mode === 'autopilot' ? 'copilot' : 'autopilot' 
-                })}
-                className="text-[11px] font-semibold text-zinc-600 hover:text-zinc-900 underline"
-              >
-                Change
-              </button>
+        {/* Last run error banner (real errors, never hidden) */}
+        {inf.last_run_error && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+              inf.last_run_status === 'failed'
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+          >
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">
+                {inf.last_run_status === 'failed' ? 'Last run failed' : 'Last run completed with feed warnings'}
+              </p>
+              <p className="break-words">{inf.last_run_error}</p>
             </div>
+          </div>
+        )}
+
+        {/* Compact Status Strip */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="bg-white p-3.5 rounded-xl border border-zinc-200/80">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Sources</span>
+            <p className="text-sm font-bold text-zinc-900 mt-1">
+              {healthySources}/{data.sources.length} healthy
+            </p>
+            {failedSourcesCount > 0 && (
+              <p className="text-[11px] text-red-600 mt-0.5">{failedSourcesCount} with errors</p>
+            )}
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-zinc-200/80">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Queue</span>
+            <p className="text-sm font-bold text-zinc-900 mt-1">
+              {draftCount} draft · {readyCount} ready
+            </p>
+            {failedCount > 0 && (
+              <p className="text-[11px] text-red-600 mt-0.5">{failedCount} failed</p>
+            )}
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-zinc-200/80">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Posted</span>
+            <p className="text-sm font-bold text-zinc-900 mt-1">{data.posted.length}</p>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              {brandProfile.autonomy_mode === 'autopilot' ? 'Posts go live on your schedule' : 'You approve every draft first'}
+              {[inf.twitter_account_id && 'X', inf.linkedin_account_id && 'LinkedIn']
+                .filter(Boolean)
+                .join(' & ') || 'No accounts linked'}
             </p>
           </div>
-
-          <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-sm">
-            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Upcoming Posts</span>
-            <div className="flex items-center justify-between mt-1.5">
-              <span className="text-sm font-bold text-zinc-900">{upcomingPosts.length} lined up</span>
-              <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
-                Scheduled
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
-              {schedule 
-                ? `Posting ${Array.isArray(schedule.days_of_week) ? schedule.days_of_week.length : 3}x a week at ${formatScheduleTime(schedule.posting_times)}` 
-                : 'Posting 3x a week at 8:00 AM'}
+          <div className="bg-white p-3.5 rounded-xl border border-zinc-200/80">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Last Run</span>
+            <p className="text-sm font-bold text-zinc-900 mt-1">
+              {inf.last_run_at ? formatDateTime(inf.last_run_at, inf.timezone) : 'Never'}
             </p>
-          </div>
-
-          <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-sm">
-            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Published</span>
-            <div className="flex items-center justify-between mt-1.5">
-              <span className="text-sm font-bold text-zinc-900">{recentPosts.length} posts</span>
-              <CheckCircle2 size={15} className="text-emerald-500" />
-            </div>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
-              Shared to Twitter & LinkedIn
-            </p>
-          </div>
-
-          <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-sm">
-            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Website & Links</span>
-            <div className="flex items-center justify-between mt-1.5">
-              <span className="text-sm font-bold text-zinc-900">{sources.length} links connected</span>
-              <BookOpen size={15} className="text-blue-500" />
-            </div>
-            <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
-              {sources[0]?.url ? sources[0].url.replace(/^https?:\/\//, '') : 'Used to find post ideas'}
+            <p className="text-[11px] text-zinc-500 mt-0.5 capitalize">
+              {inf.last_run_status || 'Waiting'}
             </p>
           </div>
         </div>
 
-        <GrowthPanel
-          brandId={brandProfile.id}
-          insights={insights}
-          onSynced={refreshDashboard}
-        />
-
-        {/* Primary Posts Section */}
-        <div className="space-y-6">
-          
-          {/* Segmented View Tabs */}
-          <div className="flex items-center justify-between border-b border-zinc-200">
-            <div className="flex gap-2">
+        {/* 3 Tabs */}
+        <div className="flex gap-1 border-b border-zinc-200">
+          {(
+            [
+              { id: 'queue', label: 'Queue', count: data.queue.length, icon: ListChecks },
+              { id: 'posted', label: 'Posted', count: data.posted.length, icon: CheckCircle2 },
+              { id: 'sources', label: 'Sources & Voice', count: data.sources.length, icon: Settings },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            return (
               <button
-                onClick={() => setActiveTab('upcoming')}
-                className={`flex items-center gap-2 py-3 px-4 border-b-2 text-sm font-semibold transition-all ${
-                  activeTab === 'upcoming'
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition ${
+                  tab === item.id
                     ? 'border-zinc-900 text-zinc-900'
                     : 'border-transparent text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                <Calendar size={16} />
-                Upcoming
-                <span className="ml-1.5 px-2 py-0.5 text-xs font-bold rounded-full bg-zinc-100 text-zinc-700">
-                  {upcomingPosts.length}
+                <Icon size={15} />
+                {item.label}
+                <span className="text-xs font-bold px-1.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700">
+                  {item.count}
                 </span>
               </button>
+            );
+          })}
+        </div>
 
-              <button
-                onClick={() => setActiveTab('published')}
-                className={`flex items-center gap-2 py-3 px-4 border-b-2 text-sm font-semibold transition-all ${
-                  activeTab === 'published'
-                    ? 'border-zinc-900 text-zinc-900'
-                    : 'border-transparent text-zinc-500 hover:text-zinc-800'
-                }`}
-              >
-                <CheckCircle2 size={16} />
-                Published
-                <span className="ml-1.5 px-2 py-0.5 text-xs font-bold rounded-full bg-zinc-100 text-zinc-700">
-                  {recentPosts.length}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* TAB 1: UPCOMING POSTS */}
-          {activeTab === 'upcoming' && (
-            <div className="space-y-4">
-              {!hasConnectedAccounts ? (
-                <div className="text-center py-16 px-6 bg-white rounded-2xl border border-dashed border-zinc-300">
-                  <div className="w-12 h-12 bg-zinc-100 text-zinc-900 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <Link2 size={22} />
-                  </div>
-                  <h3 className="text-lg font-bold text-zinc-900 mb-1">Connect your social accounts</h3>
-                  <p className="text-xs text-zinc-500 max-w-sm mx-auto mb-6">
-                    Link your Twitter or LinkedIn in Settings so AutoGrowth can schedule and publish your posts.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setDrawerTab('accounts');
-                      setSettingsOpen(true);
-                    }}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-zinc-900 text-white rounded-xl text-xs font-semibold hover:bg-zinc-800 transition"
+        {/* TAB 1: QUEUE */}
+        {tab === 'queue' && (
+          <div className="space-y-4">
+            {data.queue.length === 0 ? (
+              <div className="bg-white border border-zinc-200 rounded-2xl py-14 px-6 text-center space-y-3">
+                <Rss size={24} className="mx-auto text-zinc-400" />
+                <h2 className="text-base font-bold text-zinc-900">Queue is empty</h2>
+                <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                  Click Run Now to fetch your active feeds, pick one sharp story, and draft grounded X & LinkedIn posts.
+                </p>
+                <button
+                  onClick={handleRunNow}
+                  disabled={isRunning || data.sources.length === 0}
+                  className="px-4 py-2 bg-zinc-900 text-white text-xs font-semibold rounded-xl hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {isRunning ? 'Fetching & drafting...' : 'Run Now'}
+                </button>
+              </div>
+            ) : (
+              data.queue.map((post) => {
+                const platform = post.platform === 'linkedin' ? 'linkedin' : 'twitter';
+                const charLimit = platform === 'twitter' ? 280 : 3000;
+                const isBusy = busyPostId === post.id;
+                return (
+                  <div
+                    key={post.id}
+                    className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4 shadow-sm"
                   >
-                    <Settings size={14} /> Open Settings
-                  </button>
-                </div>
-              ) : upcomingPosts.length === 0 ? (
-                <div className="text-center py-16 px-6 bg-white rounded-2xl border border-zinc-200">
-                  <div className="w-12 h-12 bg-zinc-100 text-zinc-900 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <Sparkles size={22} />
-                  </div>
-                  <h3 className="text-lg font-bold text-zinc-900 mb-1">No posts lined up yet</h3>
-                  <p className="text-xs text-zinc-500 max-w-sm mx-auto mb-6">
-                    Ready to create your next batch of posts? We'll write them based on your website and tone.
-                  </p>
-                  <button
-                    onClick={handleForceGenerate}
-                    disabled={isGenerating}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-zinc-900 text-white rounded-xl text-xs font-semibold hover:bg-zinc-800 transition disabled:opacity-50"
-                  >
-                    <Sparkles size={14} className={isGenerating ? "animate-spin" : ""} />
-                    {isGenerating ? 'Writing drafts...' : 'Draft Posts Now'}
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4">
-                  {upcomingPosts.map((post: any, i: number) => {
-                    const isExpanded = expandedPosts.has(i);
-                    const platform = post.planned_platform || 'twitter';
-                    const charLimit = platform === 'twitter' ? 280 : 3000;
+                    {/* Header row */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+                      <div className="flex items-center gap-2.5 text-xs">
+                        <div className="w-7 h-7 rounded-lg bg-zinc-100 flex items-center justify-center">
+                          <PlatformIcon platform={platform} className="w-4 h-4" />
+                        </div>
+                        <span className="font-bold text-zinc-900">
+                          {platform === 'linkedin' ? 'LinkedIn' : 'X'}
+                        </span>
+                        <span className="text-zinc-300">•</span>
+                        <span className="text-zinc-600 flex items-center gap-1">
+                          <Clock size={12} />
+                          {formatDateTime(post.scheduled_for, inf.timezone)}
+                        </span>
+                      </div>
 
-                    return (
-                      <div 
-                        key={`${post.id}-${post.post_id || i}`}
-                        className="bg-white rounded-2xl border border-zinc-200 hover:border-zinc-300 transition-all p-5 shadow-sm group"
-                      >
-                        {/* Post Header Meta */}
-                        <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0">
-                              <PlatformIcon platform={platform as 'twitter' | 'linkedin'} className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-zinc-900 capitalize">{platform}</span>
-                                <span className="text-zinc-300">•</span>
-                                <span className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
-                                  <Clock size={13} className="text-zinc-400" />
-                                  {formatPostDate(post.planned_date)} at {formatScheduleTime(schedule?.posting_times, i)}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                            post.status === 'ready'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : post.status === 'failed'
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : post.status === 'posting'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}
+                        >
+                          {post.status === 'ready'
+                            ? 'Approved'
+                            : post.status === 'failed'
+                            ? 'Failed'
+                            : post.status === 'posting'
+                            ? 'Publishing'
+                            : 'Needs Review'}
+                        </span>
+                        <button
+                          onClick={() => handlePostAction(post.id, 'delete')}
+                          disabled={isBusy}
+                          className="p-1.5 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                          title="Delete post"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
 
-                          <div className="flex items-center gap-2">
-                            {post.analytics?.remixed_from_post_id && (
-                              <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 text-[10px] font-bold uppercase tracking-wider rounded-md border border-indigo-200/60">
-                                V2 Remix
-                              </span>
-                            )}
-                            {post.pillar_name && (
-                              <span className="px-2.5 py-0.5 bg-zinc-100 text-zinc-700 text-[10px] font-bold uppercase tracking-wider rounded-md border border-zinc-200/60">
-                                {post.pillar_name}
-                              </span>
-                            )}
-                            <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                              post.post_status === 'ready' 
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' 
-                                : brandProfile.autonomy_mode === 'autopilot'
-                                ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
-                                : 'bg-amber-50 text-amber-700 border border-amber-200/60'
-                            }`}>
-                              {post.post_status === 'ready' 
-                                ? '✓ Approved' 
-                                : brandProfile.autonomy_mode === 'autopilot' 
-                                ? '⚡ Will Auto-Post' 
-                                : '⏳ Needs Approval'}
+                    {/* Source grounding block */}
+                    {post.source_url && (
+                      <div className="bg-zinc-50 border border-zinc-200/70 rounded-xl px-3.5 py-2.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <a
+                            href={post.source_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-zinc-900 hover:underline flex items-center gap-1.5 min-w-0"
+                          >
+                            <span className="truncate">{post.source_title || post.source_url}</span>
+                            <ExternalLink size={12} className="shrink-0 text-zinc-400" />
+                          </a>
+                          {post.source_label && (
+                            <span className="text-[10px] font-bold uppercase text-zinc-500 shrink-0">
+                              {post.source_label}
                             </span>
-                            <button 
-                              onClick={() => handleDeletePost(post.id)}
-                              className="text-zinc-400 hover:text-red-500 transition p-1.5 rounded-lg hover:bg-red-50"
-                              title="Delete this post"
+                          )}
+                        </div>
+                        {post.pick_reason && (
+                          <p className="text-[11px] text-zinc-500">{post.pick_reason}</p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Error banner */}
+                    {post.error_message && (
+                      <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-3 py-2 text-xs flex items-start gap-2">
+                        <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                        <span>{post.error_message}</span>
+                      </div>
+                    )}
+
+                    {/* Body / Editor */}
+                    {editingPostId === post.id ? (
+                      <div className="space-y-2.5">
+                        <textarea
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          rows={platform === 'twitter' ? 4 : 8}
+                          className="w-full p-3 text-sm text-zinc-800 border border-zinc-300 rounded-xl outline-none focus:ring-2 focus:ring-zinc-900"
+                        />
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={`text-xs font-mono ${
+                              editText.length > charLimit ? 'text-red-600 font-bold' : 'text-zinc-400'
+                            }`}
+                          >
+                            {editText.length} / {charLimit}
+                          </span>
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => setEditingPostId(null)}
+                              className="px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 rounded-lg"
                             >
-                              <Trash2 size={14} />
+                              Cancel
+                            </button>
+                            <button
+                              onClick={() => handlePostAction(post.id, 'save')}
+                              disabled={isBusy}
+                              className="px-3.5 py-1.5 text-xs font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50"
+                            >
+                              Save
                             </button>
                           </div>
                         </div>
-
-                        {/* Post Body Preview */}
-                        <div className="pt-4">
-                          {editingPostId === post.id ? (
-                            <div className="space-y-3 bg-zinc-50/70 p-3.5 rounded-xl border border-zinc-200">
-                              <textarea
-                                value={editContent}
-                                onChange={e => setEditContent(e.target.value)}
-                                className="w-full min-h-[120px] p-3 text-sm text-zinc-800 border border-zinc-300 rounded-lg focus:ring-2 focus:ring-zinc-900 outline-none bg-white resize-none"
-                                placeholder="Edit your post..."
-                              />
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs text-zinc-400 font-mono">
-                                  {editContent.length} / {charLimit}
-                                </span>
-                                <div className="flex gap-2">
-                                  <button 
-                                    onClick={() => setEditingPostId(null)} 
-                                    className="px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-200 rounded-lg transition"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button 
-                                    disabled={isProcessing} 
-                                    onClick={() => handleUpdatePost(post.id, { content: editContent })} 
-                                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition flex items-center gap-1.5"
-                                  >
-                                    <Check size={14} /> Save Post
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          ) : post.content || post.angle ? (
-                            <div 
-                              onClick={() => {
-                                setExpandedPosts(prev => {
-                                  const next = new Set(prev);
-                                  if (next.has(i)) next.delete(i);
-                                  else next.add(i);
-                                  return next;
-                                });
-                              }}
-                              className="cursor-pointer"
-                            >
-                              <p className={`text-sm text-zinc-800 leading-relaxed font-normal ${isExpanded ? 'whitespace-pre-wrap' : 'line-clamp-3'}`}>
-                                {post.content || post.angle}
-                              </p>
-                              {!isExpanded && post.content && post.content.length > 180 && (
-                                <span className="text-xs text-blue-600 font-medium mt-1 inline-block hover:underline">
-                                  Show more...
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="p-4 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center gap-3">
-                              <Sparkles className="w-4 h-4 text-zinc-500 animate-pulse shrink-0" />
-                              <span className="text-xs font-medium text-zinc-600">Writing your post...</span>
-                            </div>
-                          )}
-
-                          {/* Reschedule Overlay */}
-                          {reschedulingPostId === post.id && (
-                            <div className="mt-3 flex items-center gap-3 p-3 bg-zinc-50 border border-zinc-200 rounded-xl">
-                              <CalendarDays className="w-4 h-4 text-zinc-600 shrink-0" />
-                              <input 
-                                type="date" 
-                                value={rescheduleDate}
-                                onChange={e => setRescheduleDate(e.target.value)}
-                                className="text-xs font-medium bg-white border border-zinc-200 rounded-lg px-3 py-1.5 outline-none focus:ring-1 focus:ring-zinc-900 text-zinc-800" 
-                              />
-                              <div className="flex-1" />
-                              <button onClick={() => setReschedulingPostId(null)} className="p-1.5 text-zinc-400 hover:text-zinc-600 rounded-md">
-                                <X size={15} />
-                              </button>
-                              <button 
-                                disabled={!rescheduleDate || isProcessing} 
-                                onClick={() => handleUpdatePost(post.id, { planned_date: rescheduleDate })} 
-                                className="px-3 py-1.5 text-xs font-semibold text-white bg-zinc-900 rounded-lg hover:bg-zinc-800 disabled:opacity-50 transition"
-                              >
-                                Save Date
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Card Actions Footer */}
-                        {!editingPostId && !reschedulingPostId && (
-                          <div className="mt-4 pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              {post.content && (
-                                <button 
-                                  onClick={() => { setEditContent(post.content); setEditingPostId(post.id); }}
-                                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition"
-                                >
-                                  <Edit2 size={13} /> Edit
-                                </button>
-                              )}
-
-                              {Array.isArray(post.analytics?.hook_options) && post.analytics.hook_options.length > 0 && (
-                                <button
-                                  onClick={() => setOpenHooksPostId(openHooksPostId === post.id ? null : post.id)}
-                                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition"
-                                >
-                                  <Sparkles size={13} /> {post.analytics.hook_options.length} Hooks
-                                </button>
-                              )}
-                              
-                              <button 
-                                onClick={() => handleRegeneratePost(post.id)}
-                                disabled={isProcessing}
-                                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition disabled:opacity-50"
-                              >
-                                <RefreshCw size={13} /> Rewrite
-                              </button>
-                              
-                              <button 
-                                onClick={() => { 
-                                  setRescheduleDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(post.planned_date))); 
-                                  setReschedulingPostId(post.id); 
-                                }}
-                                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition"
-                              >
-                                <CalendarDays size={13} /> Change Date
-                              </button>
-                            </div>
-
-                            <div>
-                              {brandProfile.autonomy_mode === 'copilot' && post.post_status !== 'ready' && post.content && (
-                                <button 
-                                  onClick={() => handleApprovePost(post.id)}
-                                  disabled={isProcessing}
-                                  className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition disabled:opacity-50 shadow-sm"
-                                >
-                                  <Check size={14} /> Schedule Post
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* 5-Hook Picker */}
-                        {!editingPostId && !reschedulingPostId && openHooksPostId === post.id && Array.isArray(post.analytics?.hook_options) && (
-                          <div className="mt-3 p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-bold text-zinc-600 uppercase tracking-wider">
-                                Pick an opening hook (opens in editor)
-                              </span>
-                              <button
-                                onClick={() => setOpenHooksPostId(null)}
-                                className="text-zinc-400 hover:text-zinc-700"
-                              >
-                                <X size={13} />
-                              </button>
-                            </div>
-                            <div className="space-y-1.5">
-                              {post.analytics.hook_options.map((hook: string, hIdx: number) => (
-                                <button
-                                  key={hIdx}
-                                  onClick={() => handleApplyHookToEdit(post, hook)}
-                                  className="w-full text-left px-3 py-2 text-xs text-zinc-800 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg transition"
-                                >
-                                  {hook}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+                    ) : (
+                      <p className="text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
+                        {post.content}
+                      </p>
+                    )}
 
-          {/* TAB 2: PUBLISHED ARCHIVE */}
-          {activeTab === 'published' && (() => {
-            const hasTwitter = recentPosts.some((p: any) => (p.planned_platform || 'twitter') === 'twitter');
-            const hasLinkedIn = recentPosts.some((p: any) => (p.planned_platform || 'twitter') === 'linkedin');
-            const filteredPublished =
-              publishedFilter === 'all'
-                ? recentPosts
-                : recentPosts.filter((p: any) => (p.planned_platform || 'twitter') === publishedFilter);
-
-            return (
-            <div className="space-y-4">
-              {hasTwitter && hasLinkedIn && (
-                <div className="flex items-center gap-1.5">
-                  {([
-                    { id: 'all', label: 'All' },
-                    { id: 'twitter', label: 'X / Twitter' },
-                    { id: 'linkedin', label: 'LinkedIn' },
-                  ] as const).map(opt => (
-                    <button
-                      key={opt.id}
-                      onClick={() => setPublishedFilter(opt.id)}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                        publishedFilter === opt.id
-                          ? 'bg-zinc-900 text-white'
-                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {filteredPublished.length === 0 ? (
-                <div className="text-center py-16 px-6 bg-white rounded-2xl border border-zinc-200">
-                  <div className="w-12 h-12 bg-zinc-100 text-zinc-400 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <CheckCircle2 size={24} />
-                  </div>
-                  <h3 className="text-lg font-bold text-zinc-900 mb-1">No posts published yet</h3>
-                  <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                    Once posts are published to Twitter or LinkedIn, you'll see them archived here.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4">
-                  {filteredPublished.map((post: any) => {
-                    const platform = (post.planned_platform === 'linkedin' ? 'linkedin' : 'twitter') as 'twitter' | 'linkedin';
-                    const isLinkedIn = platform === 'linkedin';
-                    const metrics = post.analytics?.metrics;
-                    const platformOutliers = insights?.by_platform?.[platform]?.outlier_ids ?? insights?.outlier_ids;
-                    const isOutlier = Array.isArray(platformOutliers) && platformOutliers.includes(post.id);
-                    return (
-                      <div 
-                        key={post.id}
-                        className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm space-y-3"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0">
-                              <PlatformIcon platform={platform} className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-zinc-900 capitalize">{isLinkedIn ? 'LinkedIn' : 'X'}</span>
-                                <span className="text-zinc-300">•</span>
-                                <span className="text-xs text-zinc-500">
-                                  {new Date(post.published_at || post.created_at).toLocaleDateString('en-US', { 
-                                    month: 'short', 
-                                    day: 'numeric',
-                                    year: 'numeric'
-                                  })}
-                                </span>
-                                {post.pillar_name && (
-                                  <>
-                                    <span className="text-zinc-300">•</span>
-                                    <span className="text-[11px] font-medium text-zinc-600">{post.pillar_name}</span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {isOutlier && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/60">
-                                <Flame size={12} />
-                                Outlier
-                              </span>
-                            )}
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
-                              <CheckCircle2 size={12} />
-                              Published
-                            </span>
-                          </div>
-                        </div>
-
-                        <p className="text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
-                          {post.content}
-                        </p>
-
-                        <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3">
-                          {metrics ? (
-                            <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-600 font-medium">
-                              <span className="inline-flex items-center gap-1" title="Impressions">
-                                <Eye size={13} className="text-zinc-400" />
-                                {Number(metrics.impressions || 0).toLocaleString()}
-                              </span>
-                              <span className="inline-flex items-center gap-1" title={isLinkedIn ? "Reactions" : "Likes"}>
-                                <Heart size={13} className="text-zinc-400" />
-                                {Number(metrics.likes || 0).toLocaleString()}
-                              </span>
-                              <span className="inline-flex items-center gap-1" title={isLinkedIn ? "Comments" : "Replies"}>
-                                <MessageCircle size={13} className="text-zinc-400" />
-                                {Number(metrics.replies || 0).toLocaleString()}
-                              </span>
-                              <span className="inline-flex items-center gap-1" title="Reposts">
-                                <Repeat2 size={13} className="text-zinc-400" />
-                                {Number(metrics.retweets || 0).toLocaleString()}
-                              </span>
-                              {!isLinkedIn && (
-                                <span className="inline-flex items-center gap-1" title="Bookmarks">
-                                  <Bookmark size={13} className="text-zinc-400" />
-                                  {Number(metrics.bookmarks || 0).toLocaleString()}
-                                </span>
-                              )}
-                              {isLinkedIn && metrics.clicks !== undefined && (
-                                <span className="inline-flex items-center gap-1" title="Clicks">
-                                  <ExternalLink size={12} className="text-zinc-400" />
-                                  {Number(metrics.clicks || 0).toLocaleString()}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-zinc-400">
-                              No metrics synced yet
-                            </span>
-                          )}
-
+                    {/* Actions */}
+                    {editingPostId !== post.id && (
+                      <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
-                            onClick={() => handleRemixPost(post.id)}
-                            disabled={remixingPostId === post.id}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-lg transition disabled:opacity-50"
+                            onClick={() => {
+                              setEditText(post.content);
+                              setEditingPostId(post.id);
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 rounded-lg flex items-center gap-1.5"
                           >
-                            <Sparkles size={13} className={remixingPostId === post.id ? "animate-spin" : ""} />
-                            {remixingPostId === post.id ? 'Drafting V2...' : 'Remix V2'}
+                            <Edit2 size={13} /> Edit
+                          </button>
+                          <button
+                            onClick={() => handlePostAction(post.id, 'next-topic')}
+                            disabled={isBusy}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <RefreshCw size={13} className={isBusy ? 'animate-spin' : ''} />
+                            Try Next Topic
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {post.status !== 'ready' && (
+                            <button
+                              onClick={() => handlePostAction(post.id, 'approve')}
+                              disabled={isBusy}
+                              className="px-3.5 py-1.5 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              <Check size={13} /> Approve
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handlePostAction(post.id, 'publish-now')}
+                            disabled={
+                              isBusy ||
+                              (platform === 'twitter' ? !inf.twitter_account_id : !inf.linkedin_account_id)
+                            }
+                            title={
+                              (platform === 'twitter' ? !inf.twitter_account_id : !inf.linkedin_account_id)
+                                ? `Connect ${platform} in Sources & Voice first`
+                                : 'Publish immediately'
+                            }
+                            className="px-3 py-1.5 text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 rounded-lg flex items-center gap-1.5 disabled:opacity-40"
+                          >
+                            <Send size={12} /> Publish Now
                           </button>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-            );
-          })()}
-        </div>
-
-        {/* Settings Slide-Over Drawer */}
-        {settingsOpen && (
-          <div className="fixed inset-0 z-50 overflow-hidden">
-            <div 
-              className="absolute inset-0 bg-zinc-900/40 backdrop-blur-sm transition-opacity"
-              onClick={() => setSettingsOpen(false)}
-            />
-            
-            <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-              <div className="w-screen max-w-md bg-white shadow-2xl flex flex-col">
-                {/* Drawer Header */}
-                <div className="p-6 border-b border-zinc-200 flex items-center justify-between bg-zinc-50/50">
-                  <div>
-                    <h2 className="text-lg font-bold text-zinc-900">Settings</h2>
-                    <p className="text-xs text-zinc-500">Manage social accounts, links, and writing style.</p>
+                    )}
                   </div>
-                  <button 
-                    onClick={() => setSettingsOpen(false)}
-                    className="p-2 text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-100 transition"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
+                );
+              })
+            )}
+          </div>
+        )}
 
-                {/* Drawer Tabs */}
-                <div className="flex border-b border-zinc-200 px-6 gap-4">
-                  {[
-                    { id: 'accounts', label: 'Social Accounts' },
-                    { id: 'diet', label: 'Website Links' },
-                    { id: 'voice', label: 'Writing Style' },
-                  ].map(tab => (
-                    <button
-                      key={tab.id}
-                      onClick={() => setDrawerTab(tab.id as any)}
-                      className={`py-3 text-xs font-semibold border-b-2 transition-colors ${
-                        drawerTab === tab.id
-                          ? 'border-zinc-900 text-zinc-900'
-                          : 'border-transparent text-zinc-400 hover:text-zinc-600'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Drawer Content */}
-                <div className="flex-1 p-6 overflow-y-auto space-y-6">
-                  
-                  {/* TAB 1: ACCOUNTS */}
-                  {drawerTab === 'accounts' && (
-                    <div className="space-y-4">
-                      <div className="space-y-1">
-                        <h3 className="text-sm font-bold text-zinc-900">Connected Accounts</h3>
-                        <p className="text-xs text-zinc-500">Select which Twitter or LinkedIn profiles to post to.</p>
+        {/* TAB 2: POSTED */}
+        {tab === 'posted' && (
+          <div className="space-y-4">
+            {data.posted.length === 0 ? (
+              <div className="bg-white border border-zinc-200 rounded-2xl py-14 px-6 text-center space-y-2">
+                <CheckCircle2 size={24} className="mx-auto text-zinc-300" />
+                <h2 className="text-base font-bold text-zinc-900">Nothing published yet</h2>
+                <p className="text-xs text-zinc-500">
+                  Approved posts publish automatically via Trigger.dev every 15 minutes once due, or via Publish Now.
+                </p>
+              </div>
+            ) : (
+              data.posted.map((post) => {
+                const platform = post.platform === 'linkedin' ? 'linkedin' : 'twitter';
+                const liveUrl = getLivePostUrl(post);
+                return (
+                  <div key={post.id} className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <PlatformIcon platform={platform} className="w-4 h-4" />
+                        <span className="font-bold">{platform === 'linkedin' ? 'LinkedIn' : 'X'}</span>
+                        <span className="text-zinc-300">•</span>
+                        <span className="text-zinc-500">
+                          {formatDateTime(post.published_at || post.created_at, inf.timezone)}
+                        </span>
                       </div>
-
-                      {['twitter', 'linkedin'].map(platform => {
-                        const isConnected = platform === 'twitter' 
-                          ? !!brandProfile.twitter_account_id
-                          : !!brandProfile.linkedin_account_id;
-                          
-                        const platformAccounts = socialAccounts ? socialAccounts[platform as 'twitter' | 'linkedin'] : [];
-                        
-                        return (
-                          <div key={platform} className={`p-4 rounded-xl border flex flex-col gap-3 ${isConnected ? 'border-zinc-900 bg-zinc-50/50' : 'border-zinc-200 bg-white'}`}>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-lg bg-zinc-100 flex items-center justify-center">
-                                  <PlatformIcon platform={platform as 'twitter' | 'linkedin'} className="h-4 w-4" />
-                                </div>
-                                <span className="text-xs font-bold capitalize text-zinc-900">{platform}</span>
-                              </div>
-                              
-                              <button
-                                onClick={() => window.location.href = `/api/oauth/initiate?platform=${platform}&brandId=${brandProfile.id}&callbackUrl=/`}
-                                className="text-xs font-semibold text-zinc-700 hover:text-zinc-900 underline"
-                              >
-                                {isConnected ? 'Reconnect / Switch' : 'Connect New'}
-                              </button>
-                            </div>
-
-                            {platformAccounts && platformAccounts.length > 0 && (
-                              <div>
-                                <label className="text-[10px] uppercase font-bold text-zinc-400 mb-1 block">Selected Profile</label>
-                                <select 
-                                  className="w-full bg-white border border-zinc-200 text-xs rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-zinc-900 outline-none text-zinc-700"
-                                  value={platform === 'twitter' 
-                                    ? brandProfile.twitter_account_id || '' 
-                                    : (brandProfile.linkedin_platform_id ? `${brandProfile.linkedin_account_id}|${brandProfile.linkedin_platform_id}` : brandProfile.linkedin_account_id || '')
-                                  }
-                                  onChange={async (e) => {
-                                    const val = e.target.value;
-                                    let updates: any = {};
-                                    if (platform === 'twitter') {
-                                      updates = { twitter_account_id: val || null };
-                                    } else {
-                                      if (val) {
-                                        const [accId, platId] = val.split('|');
-                                        updates = { linkedin_account_id: accId, linkedin_platform_id: platId || null };
-                                      } else {
-                                        updates = { linkedin_account_id: null, linkedin_platform_id: null };
-                                      }
-                                    }
-                                    await handleUpdateBrand(brandProfile.id, updates);
-                                  }}
-                                >
-                                  <option value="">-- Do not post to {platform} --</option>
-                                  {platformAccounts.map((acc: any) => {
-                                    const value = platform === 'twitter' 
-                                      ? acc.id 
-                                      : `${acc.id}|${acc.platform_user_id || ''}`;
-                                    return (
-                                      <option key={value} value={value}>
-                                        {acc.name} {acc.type === 'page' ? '(Company Page)' : ''}
-                                      </option>
-                                    );
-                                  })}
-                                </select>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                      {liveUrl && (
+                        <a
+                          href={liveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-600 hover:underline flex items-center gap-1 font-medium"
+                        >
+                          View live <ExternalLink size={12} />
+                        </a>
+                      )}
                     </div>
-                  )}
+                    <p className="text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
+                      {post.content}
+                    </p>
+                    {post.source_url && (
+                      <a
+                        href={post.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-900 underline underline-offset-2"
+                      >
+                        Source: {post.source_title || post.source_url}
+                      </a>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
 
-                  {/* TAB 2: INSPIRATION LINKS */}
-                  {drawerTab === 'diet' && (
-                    <div className="space-y-6">
-                      <div className="space-y-1">
-                        <h3 className="text-sm font-bold text-zinc-900">Website & Inspiration Links</h3>
-                        <p className="text-xs text-zinc-500">We read these pages to learn about what you do and draft relevant posts.</p>
-                      </div>
+        {/* TAB 3: SOURCES & VOICE */}
+        {tab === 'sources' && (
+          <div className="space-y-6">
+            {/* Sources */}
+            <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">Feeds & Sources</h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Add RSS/Atom feeds, Google News search queries, or Reddit subreddit `.rss` feeds. Each source is checked on add.
+                </p>
+              </div>
 
-                      <div className="space-y-2">
-                        <div className="flex gap-2">
-                          <input 
-                            type="url" 
-                            placeholder="https://yourblog.com or substack link" 
-                            value={newSourceUrl}
-                            onChange={e => setNewSourceUrl(e.target.value)}
-                            className="flex-1 text-xs p-2.5 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:ring-1 focus:ring-zinc-900 outline-none"
+              <form onSubmit={handleAddSource} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <select
+                  value={sourceType}
+                  onChange={(e) => setSourceType(e.target.value as SourceType)}
+                  className="sm:col-span-3 text-xs px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 outline-none"
+                >
+                  <option value="rss">RSS / Atom URL</option>
+                  <option value="google_news">Google News Query</option>
+                  <option value="reddit_rss">Reddit Subreddit RSS</option>
+                </select>
+                <input
+                  value={sourceLabel}
+                  onChange={(e) => setSourceLabel(e.target.value)}
+                  placeholder="Label (e.g. YourStory)"
+                  className="sm:col-span-3 text-xs px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 outline-none focus:bg-white focus:ring-1 focus:ring-zinc-900"
+                />
+                <input
+                  value={sourceValue}
+                  onChange={(e) => setSourceValue(e.target.value)}
+                  placeholder={
+                    sourceType === 'google_news'
+                      ? 'e.g. ambient AI healthcare India'
+                      : sourceType === 'reddit_rss'
+                      ? 'e.g. indianstartups or full .rss URL'
+                      : 'https://example.com/feed'
+                  }
+                  className="sm:col-span-4 text-xs px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50 outline-none focus:bg-white focus:ring-1 focus:ring-zinc-900"
+                />
+                <button
+                  type="submit"
+                  disabled={isAddingSource || !sourceValue.trim()}
+                  className="sm:col-span-2 px-3 py-2 bg-zinc-900 text-white text-xs font-semibold rounded-xl hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {isAddingSource ? 'Checking...' : 'Add'}
+                </button>
+              </form>
+
+              <div className="divide-y divide-zinc-100 border border-zinc-200/80 rounded-xl overflow-hidden">
+                {data.sources.length === 0 ? (
+                  <p className="text-xs text-zinc-400 p-4 text-center">No sources added yet.</p>
+                ) : (
+                  data.sources.map((src) => (
+                    <div key={src.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              src.last_error
+                                ? 'bg-red-500'
+                                : src.last_fetched_at
+                                ? 'bg-emerald-500'
+                                : 'bg-zinc-300'
+                            }`}
                           />
-                          <button 
-                            onClick={handleAddSource}
-                            disabled={addingSource || !newSourceUrl}
-                            className="px-4 py-2 bg-zinc-900 text-white text-xs font-semibold rounded-xl hover:bg-zinc-800 disabled:opacity-50 transition"
-                          >
-                            Add Link
-                          </button>
+                          <span className="text-xs font-bold text-zinc-900">{src.label}</span>
+                          <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500">
+                            {src.type}
+                          </span>
                         </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Active Links ({sources.length})</span>
-                        {sources && sources.length > 0 ? (
-                          sources.map((src: any) => (
-                            <div key={src.id} className="text-xs flex items-center justify-between bg-zinc-50 border border-zinc-200/80 pl-3 pr-2 py-1.5 rounded-xl">
-                              <span className="truncate flex-1 font-medium text-zinc-700">{src.url.replace(/^https?:\/\//, '')}</span>
-                              <div className="flex items-center gap-2">
-                                <span className="text-[10px] text-zinc-500 uppercase font-bold">Active</span>
-                                <button 
-                                  onClick={() => handleDeleteSource(src.id)}
-                                  className="text-zinc-400 hover:text-red-500 hover:bg-red-50 p-1.5 rounded-lg transition"
-                                  title="Remove link"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              </div>
-                            </div>
-                          ))
-
-                        ) : (
-                          <p className="text-xs text-zinc-400 italic">No links added yet. Paste your website or blog above.</p>
+                        <p className="text-[11px] text-zinc-500 truncate">{src.url_or_query}</p>
+                        <p className="text-[11px] text-zinc-400">
+                          {src.last_fetched_at
+                            ? `${src.last_item_count} items · checked ${formatDateTime(src.last_fetched_at, inf.timezone)}`
+                            : 'Not fetched yet'}
+                        </p>
+                        {src.last_error && (
+                          <p className="text-[11px] text-red-600 font-medium">{src.last_error}</p>
                         )}
                       </div>
-                    </div>
-                  )}
-
-                  {/* TAB 3: VOICE & RULES */}
-                  {drawerTab === 'voice' && (
-                    <div className="space-y-6">
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Writing Rules & Constraints</label>
-                        <p className="text-xs text-zinc-500">Tell the AI what style or rules to follow when drafting your posts.</p>
-                        <textarea 
-                          className="w-full text-xs p-3 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:ring-1 focus:ring-zinc-900 outline-none resize-none leading-relaxed"
-                          rows={4}
-                          placeholder="e.g. Keep it punchy. Never use hashtags. Don't use corporate buzzwords like 'game-changer' or 'unleash'."
-                          defaultValue={brandProfile.custom_instructions || ''}
-                          onBlur={(e) => {
-                            if (e.target.value !== brandProfile.custom_instructions) {
-                              handleUpdateBrand(brandProfile.id, { custom_instructions: e.target.value });
-                            }
-                          }}
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Tone & Style</label>
-                        <div className="flex flex-wrap gap-2">
-                          {toneArray.map((tone: any, idx: number) => {
-                            const toneLabel = typeof tone === 'string' ? tone : tone?.tone || tone?.name || tone?.value || JSON.stringify(tone);
-                            return (
-                              <span key={idx} className="px-2.5 py-1 bg-zinc-100 text-zinc-800 rounded-lg text-xs font-semibold border border-zinc-200/60">
-                                {toneLabel}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="space-y-3">
-                        <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Topics You Post About</label>
-                        <div className="space-y-2.5">
-                          {pillars && pillars.map((p: any, idx: number) => (
-                            <div key={idx} className="space-y-1">
-                              <div className="flex justify-between text-xs font-medium text-zinc-700">
-                                <span>{p.name}</span>
-                                <span className="font-bold text-zinc-400">{p.proportion}%</span>
-                              </div>
-                              <div className="w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden">
-                                <div className="h-full bg-zinc-900 rounded-full" style={{ width: `${p.proportion}%` }} />
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => handleTestSource(src.id)}
+                          disabled={busySourceId === src.id}
+                          className="px-2.5 py-1 text-xs font-semibold border border-zinc-200 rounded-lg hover:bg-zinc-50 disabled:opacity-50"
+                        >
+                          {busySourceId === src.id ? 'Testing...' : 'Test'}
+                        </button>
+                        <button
+                          onClick={() => handleDeleteSource(src.id)}
+                          disabled={busySourceId === src.id}
+                          className="p-1.5 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </div>
-                  )}
+                  ))
+                )}
+              </div>
+            </div>
 
-                  {/* Danger Zone: Delete Brand */}
-                  <div className="pt-6 border-t border-zinc-200">
-                    <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-3">
-                      <div>
-                        <h4 className="text-xs font-bold text-red-900">Delete Brand</h4>
-                        <p className="text-[11px] text-zinc-600 mt-0.5 leading-relaxed">
-                          Permanently delete <span className="font-semibold text-zinc-900">{brandProfile.name}</span>, including all scheduled posts, ideas, and history.
-                        </p>
-                      </div>
-                      <button
-                        onClick={handleDeleteBrand}
-                        disabled={isDeletingBrand}
-                        className="px-3.5 py-1.5 text-xs font-semibold text-red-600 hover:text-white bg-white hover:bg-red-600 border border-red-300 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50"
-                      >
-                        <Trash2 size={13} />
-                        {isDeletingBrand ? 'Deleting brand...' : 'Delete this Brand'}
-                      </button>
-                    </div>
+            {/* Lens, Voice & Schedule */}
+            <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+              <h2 className="text-sm font-bold text-zinc-900">Editorial Lens, Voice & Schedule</h2>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-700 block">
+                  Industry Lens (what stories to pick vs skip)
+                </label>
+                <textarea
+                  value={formLens}
+                  onChange={(e) => setFormLens(e.target.value)}
+                  rows={3}
+                  className="w-full text-xs p-3 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white outline-none focus:ring-1 focus:ring-zinc-900 leading-relaxed"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-700 block">
+                  Voice & Grounding Rules
+                </label>
+                <textarea
+                  value={formVoice}
+                  onChange={(e) => setFormVoice(e.target.value)}
+                  rows={7}
+                  className="w-full text-xs p-3 border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white outline-none focus:ring-1 focus:ring-zinc-900 leading-relaxed font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                <div>
+                  <label className="text-xs font-semibold text-zinc-700 block mb-1.5">
+                    Posting Time
+                  </label>
+                  <input
+                    type="time"
+                    value={formTime}
+                    onChange={(e) => setFormTime(e.target.value)}
+                    className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-zinc-700 block mb-1.5">
+                    Timezone
+                  </label>
+                  <input
+                    value={formTz}
+                    onChange={(e) => setFormTz(e.target.value)}
+                    className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-xl bg-zinc-50"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-zinc-700 block mb-1.5">
+                    Days
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {DAY_LABELS.map((d) => {
+                      const active = formDays.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() =>
+                            setFormDays((prev) =>
+                              prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id].sort()
+                            )
+                          }
+                          className={`px-2 py-1 text-[11px] font-semibold rounded-lg border ${
+                            active
+                              ? 'bg-zinc-900 text-white border-zinc-900'
+                              : 'bg-white text-zinc-600 border-zinc-200'
+                          }`}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
                   </div>
-
                 </div>
               </div>
-            </div>
-          </div>
-        )}
 
-        {/* Feedback Style Learning Toast */}
-        {feedbackPrompt && (
-          <div className="fixed bottom-6 right-6 p-5 bg-white border border-zinc-200 shadow-2xl rounded-2xl w-84 animate-in slide-in-from-bottom-4 z-50">
-            <h4 className="text-sm font-bold text-zinc-900 mb-1 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-zinc-900" /> Style Learning
-            </h4>
-            <p className="text-xs text-zinc-500 mb-4">
-              You edited this post. Should we remember this style preference for future drafts?
-            </p>
-            <div className="flex gap-2">
-              <button 
-                onClick={() => handleSaveFeedback(false)}
-                disabled={feedbackLoading}
-                className="flex-1 py-2 text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-xl transition"
-              >
-                Just for this post
-              </button>
-              <button 
-                onClick={() => handleSaveFeedback(true)}
-                disabled={feedbackLoading}
-                className="flex-1 py-2 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl transition"
-              >
-                {feedbackLoading ? 'Saving...' : 'Remember for future'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Auto-Publishing Graduation Modal */}
-        {autopilotModal && (
-          <div className="fixed inset-0 bg-zinc-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 animate-in zoom-in-95">
-              <div className="w-12 h-12 bg-zinc-100 text-zinc-900 rounded-2xl flex items-center justify-center mb-4 mx-auto border border-zinc-200">
-                <Sparkles size={24} />
-              </div>
-              <h3 className="text-lg font-bold text-center text-zinc-900 mb-2">Turn on automatic posting?</h3>
-              <p className="text-xs text-center text-zinc-600 mb-6 leading-relaxed">
-                You've approved 5 posts in a row without making changes! Would you like AutoGrowth to start posting automatically, or do you prefer to keep reviewing each post first?
-              </p>
-              <div className="flex gap-3">
-                <button 
-                  onClick={() => setAutopilotModal(false)}
-                  className="flex-1 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-700 rounded-xl hover:bg-zinc-200 transition"
+              <div className="flex justify-end pt-2">
+                <button
+                  onClick={handleSaveSettings}
+                  disabled={isSavingSettings}
+                  className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl disabled:opacity-50"
                 >
-                  Keep reviewing first
-                </button>
-                <button 
-                  onClick={async () => {
-                    await handleUpdateBrand(brandProfile.id, { autonomy_mode: 'autopilot' });
-                    setAutopilotModal(false);
-                  }}
-                  className="flex-1 py-2.5 text-xs font-semibold bg-zinc-900 text-white rounded-xl hover:bg-zinc-800 transition shadow-sm"
-                >
-                  Post automatically
+                  {isSavingSettings ? 'Saving...' : 'Save Settings'}
                 </button>
               </div>
             </div>
+
+            {/* Connected Accounts */}
+            <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+              <h2 className="text-sm font-bold text-zinc-900">Connected Accounts</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {(['twitter', 'linkedin'] as const).map((platform) => {
+                  const list = data.accounts[platform];
+                  const currentValue =
+                    platform === 'twitter'
+                      ? inf.twitter_account_id || ''
+                      : inf.linkedin_account_id
+                      ? `${inf.linkedin_account_id}|${inf.linkedin_platform_id || ''}`
+                      : '';
+                  return (
+                    <div key={platform} className="p-4 border border-zinc-200 rounded-xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <PlatformIcon platform={platform} className="w-4 h-4" />
+                          <span className="text-xs font-bold capitalize">
+                            {platform === 'twitter' ? 'X / Twitter' : 'LinkedIn'}
+                          </span>
+                        </div>
+                        <a
+                          href={`/api/oauth/initiate?platform=${platform}&influencerId=${inf.id}&callbackUrl=/`}
+                          className="text-xs font-semibold text-zinc-700 hover:text-zinc-900 underline"
+                        >
+                          {currentValue ? 'Reconnect' : 'Connect'}
+                        </a>
+                      </div>
+                      <select
+                        value={currentValue}
+                        onChange={(e) => handleUpdateAccountLink(platform, e.target.value)}
+                        className="w-full text-xs px-2.5 py-2 border border-zinc-200 rounded-lg bg-zinc-50 outline-none"
+                      >
+                        <option value="">-- Do not post to {platform === 'twitter' ? 'X' : 'LinkedIn'} --</option>
+                        {list.map((acc) => {
+                          const val =
+                            platform === 'twitter'
+                              ? acc.id
+                              : `${acc.id}|${acc.platform_user_id || ''}`;
+                          return (
+                            <option key={val} value={val}>
+                              {acc.name || acc.account_username}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Danger Zone */}
+            <div className="border border-red-200 bg-red-50/50 rounded-2xl p-4 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold text-red-900">Delete Account</p>
+                <p className="text-[11px] text-red-700/80">
+                  Removes &quot;{inf.name}&quot;, its feeds, and its queued drafts.
+                </p>
+              </div>
+              <button
+                onClick={handleDeleteInfluencer}
+                className="px-3 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-600 hover:text-white transition"
+              >
+                Delete
+              </button>
+            </div>
           </div>
         )}
-
       </div>
+
+      {/* Create Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-zinc-900/40" onClick={() => setShowCreateModal(false)} />
+          <form
+            onSubmit={handleCreate}
+            className="relative bg-white rounded-2xl border border-zinc-200 shadow-xl w-full max-w-md p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-900">New Industry Account</h3>
+              <button type="button" onClick={() => setShowCreateModal(false)} className="text-zinc-400 hover:text-zinc-700">
+                <X size={16} />
+              </button>
+            </div>
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="e.g. Indian Fintech Desk"
+              className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-xl outline-none focus:ring-2 focus:ring-zinc-900"
+              required
+            />
+            <label className="flex items-center gap-2 text-xs text-zinc-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={seedStarter}
+                onChange={(e) => setSeedStarter(e.target.checked)}
+              />
+              Seed 5 starter Indian startup feeds
+            </label>
+            <button
+              type="submit"
+              disabled={isCreating}
+              className="w-full py-2.5 bg-zinc-900 text-white text-xs font-semibold rounded-xl hover:bg-zinc-800 disabled:opacity-50"
+            >
+              {isCreating ? 'Creating...' : 'Create'}
+            </button>
+          </form>
+        </div>
+      )}
     </NavigationLayout>
   );
 }

@@ -21,7 +21,7 @@ export default function SignUpPage() {
     setError('');
     
     try {
-      await signIn(provider, { callbackUrl: '/onboarding' });
+      await signIn(provider, { callbackUrl: '/' });
     } catch (err) {
       setError(`Failed to sign up with ${provider}. Please try again.`);
       setOauthLoading(null);
@@ -62,7 +62,7 @@ export default function SignUpPage() {
       if (result?.error) {
         setError('Account created, but automatic sign-in failed.');
       } else {
-        router.push('/onboarding');
+        router.push('/');
         router.refresh();
       }
     } catch (err) {

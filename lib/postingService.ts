@@ -158,11 +158,12 @@ async function postToLinkedInPost(post: Post, content: string, account: Connecte
     };
 
     let authorUrn: string | undefined = undefined;
-    if (post.brand_profile_id) {
-      const { brandProfileService } = await import('./brandEngine/BrandProfileService');
-      const profile = await brandProfileService.getById(post.brand_profile_id);
-      if (profile && profile.linkedin_platform_id) {
-        authorUrn = profile.linkedin_platform_id;
+    const extPost = post as Post & { influencer_id?: string | null };
+    if (extPost.influencer_id) {
+      const { getInfluencerById } = await import('./influencer/service');
+      const inf = await getInfluencerById(extPost.influencer_id);
+      if (inf?.linkedin_platform_id) {
+        authorUrn = inf.linkedin_platform_id;
       }
     }
 

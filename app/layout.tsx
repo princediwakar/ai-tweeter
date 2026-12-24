@@ -18,8 +18,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AutoGrowth | Automated Social Media for Founders & Creators",
-  description: "Turn your website or blog into high-performing Twitter & LinkedIn posts. Fully automated or review every post before publishing.",
+  title: "AutoGrowth | Industry Feed to X & LinkedIn",
+  description: "Fetch high-signal stories from RSS, Reddit, and Google News, pick one topic, and draft grounded X & LinkedIn posts.",
 };
 
 import { preconnect, prefetchDNS } from "react-dom";

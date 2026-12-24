@@ -16,14 +16,14 @@ export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const platform = searchParams.get('platform');
   const accountId = searchParams.get('accountId') || 'pending';
-  const callbackUrl = searchParams.get('callbackUrl') || '/onboarding';
-  const brandId = searchParams.get('brandId');
+  const callbackUrl = searchParams.get('callbackUrl') || '/';
+  const influencerId = searchParams.get('influencerId') || searchParams.get('brandId');
 
   try {
     const cookieStore = await cookies();
 
-    if (brandId) {
-      cookieStore.set('oauth_brand_id', brandId, {
+    if (influencerId) {
+      cookieStore.set('oauth_influencer_id', influencerId, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         maxAge: 60 * 10,
@@ -78,6 +78,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid platform' }, { status: 400 });
   } catch (error) {
     console.error(`Failed to initiate ${platform} OAuth:`, error);
-    return NextResponse.redirect(new URL('/onboarding?connected=error', request.url));
+    return NextResponse.redirect(new URL('/?connected=error', request.url));
   }
 }
